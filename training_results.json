@@ -1,29 +1,40 @@
 {
-  "dataset": "guychuk_dataset + Prompt_INJECTION_And_Benign_DATASET",
-  "total_samples": 35029,
-  "test_samples": 1000,
+  "dataset": "combined_dataset.jsonl",
+  "feature_dim": 397,
+  "embedding_backend": "all-MiniLM-L6-v2 (cuda)",
+  "total_samples": 429019,
+  "full_train_samples_with_aug": 429259,
+  "test_samples": 429019,
   "saved_to_dataset": 0,
-  "accuracy": 99.9,
-  "precision": 100.0,
-  "recall": 99.81,
-  "f1": 99.9,
+  "accuracy": 99.88,
+  "precision": 99.95,
+  "recall": 99.8,
+  "f1": 99.87,
+  "fpr": 0.04,
   "auc_roc": 0.9999,
-  "optimal_w": 0.25,
-  "avg_inference_ms": 1.85,
+  "cv_f1": "99.86 +/- 0.00%",
+  "cv_auc": 0.9999,
+  "taxonomy_accuracy": 98.0,
+  "optimal_w": 0.35,
+  "t_lo": 0.38,
+  "t_hi": 0.85,
+  "avg_inference_ms": 3.99,
   "per_attack_recall": {
-    "jailbreaking": "466/467 (99.8%)",
-    "obfuscation": "4/4 (100.0%)",
-    "role_playing": "42/42 (100.0%)"
+    "code_execution": "220/220 (100.0%)",
+    "data_leakage": "19/22 (86.4%)",
+    "jailbreaking": "182560/182955 (99.8%)",
+    "obfuscation": "1377/1377 (100.0%)",
+    "role_playing": "18794/18809 (99.9%)"
   },
   "confusion_matrix": [
     [
-      487,
-      0
+      225536,
+      100
     ],
     [
-      1,
-      512
+      413,
+      202970
     ]
   ],
-  "timestamp": "2026-11-14 19:24:19"
+  "timestamp": "2026-12-06 18:45:03"
 }

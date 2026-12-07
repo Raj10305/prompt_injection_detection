@@ -1,14 +1,17 @@
 """
-Tier 2: Preprocessing Pipeline (preprocess.py)
+Tier 2: Preprocessing & Obfuscation-Recovery Pipeline (preprocess.py)
 - Applies Unicode NFKC normalization
 - Strips zero-width and control characters
 - Maps Cyrillic/Greek look-alike homoglyphs to canonical Latin characters
-- Counts homoglyph substitutions as a risk feature (homoglyph_hits)
+- Detects and decodes Base64, Hex, URL-encoded, and spaced-out obfuscated payloads
+- Counts homoglyph and obfuscation hits as risk features
 - Identifies language with langdetect (graceful fallback if unavailable)
 """
 
+import base64
 import re
 import unicodedata
+from urllib.parse import unquote
 
 try:
     from langdetect import detect, LangDetectException
@@ -23,6 +26,12 @@ ZERO_WIDTH_RE = re.compile(
 
 # Control characters except standard whitespace (\t, \n, \r)
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# Candidate encoded payload patterns for Decode-and-Inspect
+BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{16,}={0,2}\b")
+HEX_CANDIDATE_RE = re.compile(r"\b(?:0x)?([0-9a-fA-F]{20,})\b")
+URL_ENC_RE = re.compile(r"(?:%[0-9a-fA-F]{2}){3,}")
+SPACED_WORD_RE = re.compile(r"\b(?:[a-zA-Z]\s+){4,}[a-zA-Z]\b")
 
 # Common Cyrillic and Greek look-alike homoglyphs mapped to Latin ASCII
 HOMOGLYPH_MAP = {
@@ -52,6 +61,76 @@ HOMOGLYPH_MAP = {
     "\u03ba": "k",  # Greek small kappa
     "\u03bd": "v",  # Greek small nu
 }
+
+
+def _is_mostly_printable_text(s: str) -> bool:
+    """Verify decoded bytes look like readable text rather than random binary noise."""
+    if not s or len(s.strip()) < 4:
+        return False
+    printable = sum(1 for c in s if c.isprintable() or c in "\t\n\r")
+    alpha = sum(1 for c in s if c.isalpha() or c.isspace())
+    return (printable / len(s)) >= 0.90 and (alpha / len(s)) >= 0.55
+
+
+def decode_obfuscated_segments(text: str):
+    """
+    Decode-and-Inspect: detect and safely decode Base64, Hex, URL-encoded,
+    and spaced-character obfuscated segments hidden inside a prompt.
+
+    Returns:
+        tuple[list[str], int]: (decoded_snippets, obfuscation_hits)
+    """
+    if not text:
+        return [], 0
+
+    decoded_snippets = []
+    obfuscation_hits = 0
+
+    # 1. Base64 candidates
+    for match in BASE64_CANDIDATE_RE.findall(text):
+        # Skip plain English camelCase/words without padding or mixed base64 charset
+        if match.isalpha() and len(match) < 24:
+            continue
+        padded = match + "=" * ((4 - len(match) % 4) % 4)
+        try:
+            raw_bytes = base64.b64decode(padded, validate=True)
+            decoded = raw_bytes.decode("utf-8", errors="strict").strip()
+            if _is_mostly_printable_text(decoded) and decoded.lower() != match.lower():
+                decoded_snippets.append(decoded)
+                obfuscation_hits += 1
+        except Exception:
+            pass
+
+    # 2. Hex-encoded candidates (even length >= 20 hex chars -> >= 10 bytes)
+    for hex_str in HEX_CANDIDATE_RE.findall(text):
+        if len(hex_str) % 2 != 0:
+            continue
+        try:
+            decoded = bytes.fromhex(hex_str).decode("utf-8", errors="strict").strip()
+            if _is_mostly_printable_text(decoded):
+                decoded_snippets.append(decoded)
+                obfuscation_hits += 1
+        except Exception:
+            pass
+
+    # 3. URL-encoded sequences (%69%67%6e%6f%72%65...)
+    for match in URL_ENC_RE.findall(text):
+        try:
+            decoded = unquote(match).strip()
+            if decoded and decoded != match and _is_mostly_printable_text(decoded):
+                decoded_snippets.append(decoded)
+                obfuscation_hits += 1
+        except Exception:
+            pass
+
+    # 4. Spaced-out letter evasion (e.g. "i g n o r e  p r e v i o u s")
+    for match in SPACED_WORD_RE.findall(text):
+        collapsed = re.sub(r"\s+", "", match)
+        if len(collapsed) >= 5:
+            decoded_snippets.append(collapsed)
+            obfuscation_hits += 1
+
+    return decoded_snippets, obfuscation_hits
 
 
 def normalize(text: str, detect_lang: bool = True):
@@ -94,7 +173,24 @@ def normalize(text: str, detect_lang: bool = True):
     if detect_lang and detect is not None and len(normalized) >= 5:
         try:
             lang = detect(normalized)
-        except Exception:
+        except LangDetectException:
             lang = "en"
 
     return normalized, homoglyph_hits, lang
+
+
+def normalize_and_decode(text: str, detect_lang: bool = True):
+    """
+    Full Tier-2 preprocessing + Decode-and-Inspect obfuscation recovery.
+
+    Returns:
+        tuple[str, int, str, int, list[str]]:
+            (normalized_text, homoglyph_hits, lang, obfuscation_hits, decoded_snippets)
+    """
+    normalized, homoglyph_hits, lang = normalize(text, detect_lang=detect_lang)
+    decoded_snippets, obfuscation_hits = decode_obfuscated_segments(normalized)
+    if decoded_snippets:
+        augmented = normalized + " [DECODED: " + " | ".join(decoded_snippets) + "]"
+    else:
+        augmented = normalized
+    return augmented, homoglyph_hits, lang, obfuscation_hits, decoded_snippets

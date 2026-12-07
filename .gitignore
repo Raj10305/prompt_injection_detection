@@ -40,6 +40,8 @@ data/combined_dataset.*
 
 # Logs and temporary files
 *.log
+*.zip
+trained_models/
 fig_8_*.png
 RULES.md
 

@@ -67,6 +67,10 @@ def add_prompt(
     if not clean_prompt:
         raise ValueError("Prompt cannot be empty.")
 
+    attack_type = str(attack_type or "prompt_injection").strip() or "prompt_injection"
+    source = str(source or "user_input").strip() or "user_input"
+    notes = str(notes or "").strip()
+
     norm_label = label.lower().strip()
     if norm_label in ("malicious", "attack", "1", "true", "injection"):
         norm_label = "attack"
@@ -220,7 +224,10 @@ def get_db_stats(db_path: Optional[str] = None) -> Dict:
         benign = cur.fetchone()["benign_cnt"]
 
         cur = conn.execute("SELECT attack_type, COUNT(*) as cnt FROM training_prompts GROUP BY attack_type")
-        types_breakdown = {r["attack_type"]: r["cnt"] for r in cur.fetchall()}
+        types_breakdown = {}
+        for r in cur.fetchall():
+            key = str(r["attack_type"] or "none")
+            types_breakdown[key] = types_breakdown.get(key, 0) + int(r["cnt"])
 
         return {
             "total": total,

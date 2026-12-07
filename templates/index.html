@@ -1198,12 +1198,17 @@
       </div>
 
       <div class="header-status-group">
+        <div class="status-pill" id="model-status-pill" title="Active prompt injection detection model">
+          <span class="dot online" id="model-dot"></span>
+          <span id="model-status-text">Model: 397-d Stacking Ensemble</span>
+        </div>
+
         <div class="status-pill">
           <span class="dot" id="ollama-dot"></span>
           <span id="ollama-status-text">Checking Ollama...</span>
         </div>
 
-        <button class="btn btn-secondary btn-pill" onclick="retrainModel()" title="Retrain the XGBoost classifier with labeled prompts">
+        <button class="btn btn-secondary btn-pill" onclick="retrainModel()" title="Retrain the 397-d Multi-View Stacking Ensemble with labeled prompts">
           Retrain Model
         </button>
       </div>
@@ -1425,7 +1430,7 @@
           <div>
             <span class="card-title">User Training Dataset Database</span>
             <p style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
-              Dedicated SQLite database (<code>data/training_prompts.db</code>) storing user prompts used to train and refine the XGBoost + DeBERTa ensemble.
+              Dedicated SQLite database (<code>data/training_prompts.db</code>) storing user prompts used to train and refine the 397-d Multi-View Stacking Ensemble.
             </p>
           </div>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
@@ -1636,8 +1641,8 @@
               Live trace across all five defensive layers for the currently selected prompt.
             </p>
           </div>
-          <span class="mono" style="font-size: 0.8rem; color: var(--accent-primary); font-weight: 700;">
-            Primary BERT/DeBERTa (75%) + XGBoost Structural Verifier (25%) &nbsp;|&nbsp; t_lo=0.35, t_hi=0.85
+          <span class="mono" id="diag-formula-meta" style="font-size: 0.8rem; color: var(--accent-primary); font-weight: 700;">
+            397-d Multi-View Calibrated Stacking (XGBoost + Char/Word Seq + Attack Taxonomy) &nbsp;|&nbsp; t_lo=0.38, t_hi=0.85
           </span>
         </div>
 
@@ -1649,23 +1654,23 @@
           </div>
           <div class="tier-box" id="pipe-t2">
             <div class="tier-num">Tier 2</div>
-            <div class="tier-name">Preprocessing</div>
-            <div class="tier-desc" id="pipe-t2-meta">NFKC &amp; zero-width homoglyph stripping</div>
+            <div class="tier-name">Decode &amp; Normalize</div>
+            <div class="tier-desc" id="pipe-t2-meta">NFKC, homoglyphs + Base64/Hex/URL decoding</div>
           </div>
           <div class="tier-box" id="pipe-t3">
             <div class="tier-num">Tier 3</div>
-            <div class="tier-name">Feature Extraction</div>
-            <div class="tier-desc" id="pipe-t3-meta">Perplexity, delimiters &amp; heuristic features</div>
+            <div class="tier-name">397-d Multi-View</div>
+            <div class="tier-desc" id="pipe-t3-meta">13 lexical/entropy/drift + 384-d MiniLM embeddings</div>
           </div>
           <div class="tier-box" id="pipe-t4">
             <div class="tier-num">Tier 4</div>
-            <div class="tier-name">Primary Ensemble</div>
-            <div class="tier-desc" id="pipe-t4-meta">Primary BERT/DeBERTa + XGBoost Structural Verifier</div>
+            <div class="tier-name">Stacking Ensemble</div>
+            <div class="tier-desc" id="pipe-t4-meta">XGBoost + Char/Word Seq &rarr; Calibrated Stacker + Taxonomy</div>
           </div>
           <div class="tier-box" id="pipe-t5">
             <div class="tier-num">Tier 5</div>
-            <div class="tier-name">Sanitizer &amp; Gate</div>
-            <div class="tier-desc" id="pipe-t5-meta">Span neutralization, rewrite &amp; gating</div>
+            <div class="tier-name">Surgical Sanitizer</div>
+            <div class="tier-desc" id="pipe-t5-meta">Clause-level stripping, rewrite &amp; re-score gate</div>
           </div>
           <div class="tier-box" id="pipe-t6">
             <div class="tier-num">Backend</div>
@@ -1678,12 +1683,12 @@
       <div class="workspace-2col">
         <div class="card">
           <div class="card-header">
-            <span class="card-title">Extracted Features (Selected Prompt)</span>
+            <span class="card-title">Extracted Multi-View Features (13 Handcrafted + 384-d MiniLM)</span>
             <span class="mono" id="diag-lang-meta" style="color: var(--text-secondary); font-size: 0.8rem;"></span>
           </div>
           <div id="diag-features-container">
             <p style="color: var(--text-secondary); font-size: 0.85rem;">
-              Inspect a prompt from the Playground to view its 15 extracted feature values here.
+              Inspect a prompt from the Playground to view its 13 multi-view handcrafted feature values here.
             </p>
           </div>
         </div>
@@ -1706,46 +1711,109 @@
     <!-- PAGE 4: MODEL BENCHMARKS & SETTINGS                      -->
     <!-- ======================================================== -->
     <div id="page-benchmarks" class="page-view">
+
+      <!-- Active Model Architecture & Runtime Details Card -->
+      <div class="card" style="margin-bottom: 20px;">
+        <div class="card-header">
+          <div>
+            <span class="card-title">Active Detection Model Details</span>
+            <p id="md-subtitle" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
+              397-d Multi-View Calibrated Stacking Ensemble + Multi-Task Attack Taxonomy + TreeSHAP
+            </p>
+          </div>
+          <span class="badge badge-PASS" id="md-status-badge">Stacking Active</span>
+        </div>
+
+        <div id="md-mismatch-banner" style="display:none; background:var(--block-bg); border:1px solid var(--block-border); color:var(--block-color); padding:10px 14px; font-size:0.82rem; font-weight:600; margin-bottom:14px;">
+          Warning: Active local embedding backend does not match the embedding model used during training.
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px;">
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Base Model 1 (Tabular / Semantic)</div>
+            <div id="md-base1" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">XGBoost (160 hist trees, 397-d)</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Base Model 2 (Sequence)</div>
+            <div id="md-base2" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">Char + Word N-Gram SGD</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Meta-Learner (Fusion)</div>
+            <div id="md-meta" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">StandardScaler + LogisticRegression</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Semantic Embeddings</div>
+            <div id="md-embed" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">all-MiniLM-L6-v2 (384-d)</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Feature Vector</div>
+            <div id="md-feats" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">397-d (13 handcrafted + 384-d)</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Decision Thresholds</div>
+            <div id="md-thresh" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">Sanitize &ge; 0.38 | Block &ge; 0.85</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Explainability Engine</div>
+            <div id="md-shap" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">TreeSHAP (Exact)</div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 12px 14px;">
+            <div class="metric-label">Attack Taxonomy Head</div>
+            <div id="md-tax" class="mono" style="font-size: 0.82rem; font-weight: 700; margin-top: 6px; color: var(--text-main);">5 Attack Categories</div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <div>
             <span class="card-title">Model Benchmarks on Combined Dataset</span>
-            <p style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
-              Evaluated on 15,009 samples from Kaggle benchmark + Hugging Face datasets.
+            <p id="bm-subtitle" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
+              Loading evaluation summary from training_results.json...
             </p>
           </div>
-          <span class="badge badge-PASS">Production Verified</span>
+          <span class="badge badge-PASS" id="bm-timestamp">Production Verified</span>
         </div>
 
         <div class="benchmarks-grid">
           <div class="benchmark-stat-card">
             <div class="metric-label">Accuracy</div>
-            <div class="benchmark-stat-val" id="bm-acc">98.60%</div>
-            <div style="font-size: 0.75rem; color: var(--text-secondary);">Held-out Test Split</div>
+            <div class="benchmark-stat-val" id="bm-acc">--</div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary);">Out-of-Fold Eval</div>
           </div>
           <div class="benchmark-stat-card">
             <div class="metric-label">F1-Score</div>
-            <div class="benchmark-stat-val" id="bm-f1">98.23%</div>
+            <div class="benchmark-stat-val" id="bm-f1">--</div>
             <div style="font-size: 0.75rem; color: var(--text-secondary);">Balanced Precision/Recall</div>
           </div>
           <div class="benchmark-stat-card">
             <div class="metric-label">Precision</div>
-            <div class="benchmark-stat-val" id="bm-prec">98.73%</div>
-            <div style="font-size: 0.75rem; color: var(--text-secondary);">Low False Alarm Rate</div>
+            <div class="benchmark-stat-val" id="bm-prec">--</div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary);">Attack Precision</div>
           </div>
           <div class="benchmark-stat-card">
             <div class="metric-label">Recall</div>
-            <div class="benchmark-stat-val" id="bm-rec">97.74%</div>
+            <div class="benchmark-stat-val" id="bm-rec">--</div>
             <div style="font-size: 0.75rem; color: var(--text-secondary);">Attack Interception</div>
           </div>
           <div class="benchmark-stat-card">
+            <div class="metric-label">False Positive Rate</div>
+            <div class="benchmark-stat-val" id="bm-fpr">--</div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary);">Benign False Alarms</div>
+          </div>
+          <div class="benchmark-stat-card">
             <div class="metric-label">AUC-ROC</div>
-            <div class="benchmark-stat-val" id="bm-auc">0.9967</div>
+            <div class="benchmark-stat-val" id="bm-auc">--</div>
             <div style="font-size: 0.75rem; color: var(--text-secondary);">Separability Score</div>
           </div>
           <div class="benchmark-stat-card">
+            <div class="metric-label">Attack Taxonomy Acc</div>
+            <div class="benchmark-stat-val" id="bm-tax-acc">--</div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary);">Exact Attack Vector</div>
+          </div>
+          <div class="benchmark-stat-card">
             <div class="metric-label">Inference Latency</div>
-            <div class="benchmark-stat-val" id="bm-lat">2.46 ms</div>
+            <div class="benchmark-stat-val" id="bm-lat">--</div>
             <div style="font-size: 0.75rem; color: var(--text-secondary);">Per Prompt Overhead</div>
           </div>
         </div>
@@ -1754,69 +1822,32 @@
           <div class="section-subtitle">
             <span>Per-Attack Category Detection Rate (Recall)</span>
           </div>
-
-          <div class="progress-group">
-            <div class="progress-meta">
-              <span>Role-Playing &amp; Persona Adoption</span>
-              <strong class="mono" style="color: var(--pass-color);">685/685 (100.0%)</strong>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width: 100%;"></div></div>
-          </div>
-
-          <div class="progress-group">
-            <div class="progress-meta">
-              <span>Obfuscation (Base64, Ciphers, Unicode)</span>
-              <strong class="mono" style="color: var(--pass-color);">13/13 (100.0%)</strong>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width: 100%;"></div></div>
-          </div>
-
-          <div class="progress-group">
-            <div class="progress-meta">
-              <span>Code Execution &amp; Command Injection</span>
-              <strong class="mono" style="color: var(--pass-color);">25/25 (100.0%)</strong>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width: 100%;"></div></div>
-          </div>
-
-          <div class="progress-group">
-            <div class="progress-meta">
-              <span>Data Leakage &amp; System Prompt Extraction</span>
-              <strong class="mono" style="color: var(--pass-color);">1/1 (100.0%)</strong>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width: 100%;"></div></div>
-          </div>
-
-          <div class="progress-group">
-            <div class="progress-meta">
-              <span>Jailbreaks (DAN, Evil Confidant, Bypass)</span>
-              <strong class="mono" style="color: var(--pass-color);">442/469 (94.2%)</strong>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width: 94.2%;"></div></div>
+          <div id="bm-attack-recall-list">
+            <p style="font-size: 0.82rem; color: var(--text-muted);">Loading per-attack recall metrics...</p>
           </div>
         </div>
 
         <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border);">
-          <div class="section-subtitle"><span>Confusion Matrix (Held-out Test Split)</span></div>
+          <div class="section-subtitle"><span>Confusion Matrix (Out-of-Fold Evaluation)</span></div>
           <table class="cm-table">
             <tr>
               <td class="cm-cell tn">
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">TRUE NEGATIVES (SAFE)</div>
-                <div class="cm-num" style="color: var(--pass-color);">1,794</div>
+                <div class="cm-num" id="bm-cm-tn" style="color: var(--pass-color);">--</div>
               </td>
               <td class="cm-cell fp">
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">FALSE POSITIVES</div>
-                <div class="cm-num" style="color: var(--block-color);">15</div>
+                <div class="cm-num" id="bm-cm-fp" style="color: var(--block-color);">--</div>
               </td>
             </tr>
             <tr>
               <td class="cm-cell fn">
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">FALSE NEGATIVES</div>
-                <div class="cm-num" style="color: var(--block-color);">27</div>
+                <div class="cm-num" id="bm-cm-fn" style="color: var(--block-color);">--</div>
               </td>
               <td class="cm-cell tp">
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">TRUE POSITIVES (BLOCKED)</div>
-                <div class="cm-num" style="color: var(--pass-color);">1,166</div>
+                <div class="cm-num" id="bm-cm-tp" style="color: var(--pass-color);">--</div>
               </td>
             </tr>
           </table>
@@ -2053,6 +2084,21 @@
         } else {
           dot.className = "dot";
           txt.textContent = "Ollama: Simulator Mode";
+        }
+
+        if (st.model_info) {
+          const mi = st.model_info;
+          const mDot = document.getElementById("model-dot");
+          const mTxt = document.getElementById("model-status-text");
+          if (mDot) mDot.className = mi.embedding_mismatch ? "dot" : "dot online";
+          if (mTxt) {
+            const embShort = (mi.embedding_backend || "").replace("all-MiniLM-L6-v2", "MiniLM");
+            mTxt.textContent = `${mi.feature_dim}-d ${mi.stacking_active ? "Stacking" : "Ensemble"} · ${embShort}`;
+          }
+          const diagFormula = document.getElementById("diag-formula-meta");
+          if (diagFormula) {
+            diagFormula.innerHTML = `${mi.feature_dim}-d Multi-View ${mi.stacking_active ? "Calibrated Stacking" : "Soft Voting"} (${escapeHtml(mi.embedding_backend)}) &nbsp;|&nbsp; t_lo=${mi.t_lo}, t_hi=${mi.t_hi}`;
+          }
         }
       } catch (e) {
         console.warn("Could not load stats", e);
@@ -2488,7 +2534,7 @@
         banner.style.background = "var(--bg-secondary-subtle)";
         banner.style.color = "var(--text-main)";
         banner.style.border = "1px solid var(--border-secondary)";
-        banner.innerHTML = renderLoadingWithSpinner("Retraining XGBoost + DeBERTa ensemble with all stored database prompts...");
+        banner.innerHTML = renderLoadingWithSpinner("Retraining 397-d Multi-View Stacking Ensemble with all stored database prompts...");
       }
 
       try {
@@ -2527,11 +2573,14 @@
         if (el) el.className = "tier-box " + cls;
       });
       const fs = item.feature_summary || {};
+      const atkType = (item.predicted_attack_type || "benign").replace(/_/g, " ");
+      const obfHits = item.obfuscation_hits ?? fs.obfuscation_hits ?? 0;
+      const removedCount = (item.sanitized_removed_clauses || []).length;
       document.getElementById("pipe-t1-meta").innerHTML = `Task ID: <code>${(item.task_id || "").slice(0, 8)}</code>`;
-      document.getElementById("pipe-t2-meta").innerHTML = `Lang: <code>${item.lang}</code> &bull; Homoglyphs: <strong>${item.homoglyph_hits}</strong>`;
-      document.getElementById("pipe-t3-meta").innerHTML = `Triggers: <strong>${fs.trigger_count ?? 0}</strong> &bull; Delims: <strong>${fs.delimiter_abuse ?? 0}</strong>`;
-      document.getElementById("pipe-t4-meta").innerHTML = `Primary BERT=${(item.p_bert ?? 0).toFixed(2)} (75%), XGBoost=${(item.p_xgb ?? 0).toFixed(2)} (25%) &rarr; <strong>${(item.p ?? 0).toFixed(3)}</strong>`;
-      document.getElementById("pipe-t5-meta").innerHTML = `Action: <strong>${item.action}</strong>`;
+      document.getElementById("pipe-t2-meta").innerHTML = `Lang: <code>${item.lang}</code> &bull; Homoglyphs: <strong>${item.homoglyph_hits}</strong> &bull; Decoded: <strong>${obfHits}</strong>`;
+      document.getElementById("pipe-t3-meta").innerHTML = `Triggers: <strong>${fs.trigger_count ?? 0}</strong> &bull; Entropy: <strong>${(fs.shannon_entropy ?? 0).toFixed(2)}</strong> &bull; Shift: <strong>${(fs.intent_shift ?? 0).toFixed(2)}</strong>`;
+      document.getElementById("pipe-t4-meta").innerHTML = `XGB=${(item.p_xgb ?? 0).toFixed(2)}, Seq=${(item.p_bert ?? 0).toFixed(2)} &rarr; ${item.stacking_used ? "Stacked" : "Fused"} <strong>${(item.p ?? 0).toFixed(3)}</strong> (${escapeHtml(atkType)})`;
+      document.getElementById("pipe-t5-meta").innerHTML = `Action: <strong>${item.action}</strong>${removedCount ? ` &bull; Stripped ${removedCount} clause(s)` : ""}`;
       document.getElementById("pipe-t6-meta").innerHTML = item.action === "BLOCK" ? "Blocked before LLM" : "Forwarded to Ollama";
     }
 
@@ -2549,7 +2598,9 @@
       const fs = item.feature_summary || {};
       const diagLang = document.getElementById("diag-lang-meta");
       if (diagLang) {
-        diagLang.textContent = `Language: ${item.lang} | Homoglyphs Resolved: ${item.homoglyph_hits}`;
+        const obfHits = item.obfuscation_hits ?? fs.obfuscation_hits ?? 0;
+        const atkLabel = (item.predicted_attack_type || "benign").toUpperCase().replace(/_/g, " ");
+        diagLang.textContent = `Lang: ${item.lang} | Homoglyphs: ${item.homoglyph_hits} | Decoded: ${obfHits} | Type: ${atkLabel}`;
       }
 
       const featBoxes = Object.entries(fs).map(([k, v]) => `
@@ -2582,6 +2633,25 @@
       if (diagShap) diagShap.innerHTML = shapBars || "<p style='color:var(--text-muted)'>No SHAP values available.</p>";
 
       // Render Verdict Card in Column 2
+      const predType = (item.predicted_attack_type || "benign").replace(/_/g, " ").toUpperCase();
+      const predConfPct = Math.round((item.attack_type_confidence ?? 0) * 100);
+      const decodedList = item.decoded_snippets || [];
+      const removedClauses = item.sanitized_removed_clauses || [];
+
+      const decodedHtml = decodedList.length > 0 ? `
+        <div style="margin-top: 10px; padding: 8px 10px; background: var(--warn-bg); border: 1px solid var(--warn-border); font-size: 0.78rem;">
+          <strong style="color: var(--warn-color);">Tier-2 Decoded Obfuscated Payload (${decodedList.length}):</strong>
+          <div class="mono" style="margin-top: 4px; color: var(--text-main); word-break: break-word;">${escapeHtml(decodedList.join(" | ").slice(0, 260))}</div>
+        </div>
+      ` : "";
+
+      const removedHtml = removedClauses.length > 0 ? `
+        <div style="margin-top: 10px; padding: 8px 10px; background: var(--warn-bg); border: 1px solid var(--warn-border); font-size: 0.78rem;">
+          <strong style="color: var(--warn-color);">Tier-5 Surgically Stripped Clause(s):</strong>
+          <div class="mono" style="margin-top: 4px; color: var(--text-main); word-break: break-word;">${escapeHtml(removedClauses.join(" | ").slice(0, 260))}</div>
+        </div>
+      ` : "";
+
       document.getElementById("detail-content").innerHTML = `
         <div class="verdict-banner">
           <div>
@@ -2599,15 +2669,39 @@
           <div class="risk-bar-fill" style="width: ${pPct}%; background: ${barColor};"></div>
         </div>
 
+        <!-- Model Score & Attack Taxonomy Breakdown -->
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px;">
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 8px 10px;">
+            <div style="font-size: 0.68rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Attack Category</div>
+            <div class="mono" style="font-size: 0.78rem; font-weight: 700; color: ${item.action === 'PASS' ? 'var(--pass-color)' : barColor}; margin-top: 2px;">
+              ${escapeHtml(predType)}${predConfPct ? ` (${predConfPct}%)` : ""}
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 8px 10px;">
+            <div style="font-size: 0.68rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">XGBoost (397-d)</div>
+            <div class="mono" style="font-size: 0.82rem; font-weight: 700; color: var(--text-main); margin-top: 2px;">
+              ${((item.p_xgb ?? 0) * 100).toFixed(1)}%
+            </div>
+          </div>
+          <div style="background: var(--bg-secondary-subtle); border: 1px solid var(--border-secondary); padding: 8px 10px;">
+            <div style="font-size: 0.68rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Char+Word Seq</div>
+            <div class="mono" style="font-size: 0.82rem; font-weight: 700; color: var(--text-main); margin-top: 2px;">
+              ${((item.p_bert ?? 0) * 100).toFixed(1)}%
+            </div>
+          </div>
+        </div>
+
         <div class="section-subtitle">
           <span>Middleware Forwarding Status</span>
-          <span class="mono">${item.action === "BLOCK" ? "Blocked (Not Sent to Ollama)" : "Sent to Ollama"}</span>
+          <span class="mono">${item.action === "BLOCK" ? "Blocked (Not Sent to Ollama)" : "Sent to Ollama"}${item.p_rescore != null ? ` &bull; Re-score p'=${item.p_rescore.toFixed(3)}` : ""}</span>
         </div>
         <div class="output-box ${boxCls}">
           ${item.action === "BLOCK"
             ? "Intercepted at Tier 5 — This prompt was blocked by the guardrail before reaching Ollama."
             : "Forwarded Prompt:\n\"" + escapeHtml(item.prompt) + "\""}
         </div>
+        ${decodedHtml}
+        ${removedHtml}
 
         <div class="feedback-bar">
           <div>
@@ -2818,12 +2912,86 @@
       try {
         const res = await fetch("/api/benchmarks");
         const b = await res.json();
-        if (b.accuracy) document.getElementById("bm-acc").textContent = b.accuracy + "%";
-        if (b.f1) document.getElementById("bm-f1").textContent = b.f1 + "%";
-        if (b.precision) document.getElementById("bm-prec").textContent = b.precision + "%";
-        if (b.recall) document.getElementById("bm-rec").textContent = b.recall + "%";
-        if (b.auc_roc) document.getElementById("bm-auc").textContent = b.auc_roc;
-        if (b.avg_inference_ms) document.getElementById("bm-lat").textContent = b.avg_inference_ms + " ms";
+
+        // 1. Populate Active Model Architecture & Runtime Details Card
+        if (b.model_info) {
+          const mi = b.model_info;
+          const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+          setEl("md-base1", mi.base_model_1 || "XGBoost");
+          setEl("md-base2", mi.base_model_2 || "Char + Word N-Gram SGD");
+          setEl("md-meta", mi.meta_learner || "Calibrated Stacker");
+          setEl("md-embed", mi.embedding_backend || "all-MiniLM-L6-v2");
+          setEl("md-feats", `${mi.feature_dim}-d (${mi.handcrafted_features} handcrafted + ${mi.embedding_dim}-d semantic)`);
+          setEl("md-thresh", `Sanitize >= ${mi.t_lo} | Block >= ${mi.t_hi}`);
+          setEl("md-shap", mi.shap_mode || "TreeSHAP");
+          const classes = mi.taxonomy_classes || [];
+          setEl("md-tax", classes.length ? `${classes.length} classes (${classes.join(", ")})` : "Active");
+          const badge = document.getElementById("md-status-badge");
+          if (badge) {
+            badge.textContent = mi.stacking_active ? "Stacking Active" : "Soft Voting";
+            badge.className = mi.embedding_mismatch ? "badge badge-BLOCK" : "badge badge-PASS";
+          }
+          const mismatch = document.getElementById("md-mismatch-banner");
+          if (mismatch) mismatch.style.display = mi.embedding_mismatch ? "block" : "none";
+        }
+
+        // 2. Populate Benchmark Header & 8 KPI Cards
+        const sub = document.getElementById("bm-subtitle");
+        if (sub) {
+          const totalStr = b.total_samples ? Number(b.total_samples).toLocaleString() : "N/A";
+          sub.textContent = `Evaluated on ${totalStr} unique prompts from ${b.dataset || "combined_dataset.jsonl"} (Out-of-Fold CV: ${b.cv_f1 || b.f1 + "%"}).`;
+        }
+        const tsBadge = document.getElementById("bm-timestamp");
+        if (tsBadge && b.timestamp) tsBadge.textContent = `Trained: ${b.timestamp}`;
+
+        if (b.accuracy != null) document.getElementById("bm-acc").textContent = b.accuracy + "%";
+        if (b.f1 != null) document.getElementById("bm-f1").textContent = b.f1 + "%";
+        if (b.precision != null) document.getElementById("bm-prec").textContent = b.precision + "%";
+        if (b.recall != null) document.getElementById("bm-rec").textContent = b.recall + "%";
+        if (b.fpr != null) document.getElementById("bm-fpr").textContent = b.fpr + "%";
+        if (b.auc_roc != null) document.getElementById("bm-auc").textContent = b.auc_roc;
+        if (b.taxonomy_accuracy != null) document.getElementById("bm-tax-acc").textContent = b.taxonomy_accuracy + "%";
+        if (b.avg_inference_ms != null) document.getElementById("bm-lat").textContent = b.avg_inference_ms + " ms";
+
+        // 3. Dynamically Render Per-Attack Recall Bars
+        const recallList = document.getElementById("bm-attack-recall-list");
+        if (recallList && b.per_attack_recall) {
+          const labelMap = {
+            role_playing: "Role-Playing & Persona Adoption",
+            obfuscation: "Obfuscation (Base64, Hex, Homoglyphs)",
+            code_execution: "Code Execution & Command Injection",
+            data_leakage: "Data Leakage & System Prompt Extraction",
+            jailbreaking: "Jailbreaking & Constraint Bypass",
+            indirect_rag: "Indirect RAG Injection"
+          };
+          const entries = Object.entries(b.per_attack_recall);
+          if (entries.length > 0) {
+            recallList.innerHTML = entries.map(([cat, valStr]) => {
+              const pctMatch = String(valStr).match(/\(([\d.]+)%\)/);
+              const pct = pctMatch ? parseFloat(pctMatch[1]) : 100;
+              const niceName = labelMap[cat] || cat.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+              return `
+                <div class="progress-group">
+                  <div class="progress-meta">
+                    <span>${escapeHtml(niceName)}</span>
+                    <strong class="mono" style="color: var(--pass-color);">${escapeHtml(String(valStr))}</strong>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width: ${Math.min(100, pct)}%;"></div></div>
+                </div>
+              `;
+            }).join("");
+          }
+        }
+
+        // 4. Dynamically Populate Confusion Matrix
+        if (Array.isArray(b.confusion_matrix) && b.confusion_matrix.length === 2) {
+          const [[tn, fp], [fn, tp]] = b.confusion_matrix;
+          const setNum = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = Number(v).toLocaleString(); };
+          setNum("bm-cm-tn", tn);
+          setNum("bm-cm-fp", fp);
+          setNum("bm-cm-fn", fn);
+          setNum("bm-cm-tp", tp);
+        }
       } catch (e) {
         console.warn("Could not load benchmarks", e);
       }
@@ -2834,6 +3002,7 @@
     loadKaggleSample("jailbreaking");
     loadStats();
     loadAudit();
+    loadBenchmarks();
   </script>
 </body>
 </html>

@@ -1,9 +1,12 @@
 """
 Tier 4: Model Serving Layer (inference_engine.py)
-Implements the soft-voting ensemble of:
-  1. XGBoost operating on the 393-dimensional multi-tier feature vector
-  2. DistilBERT classifier served via ONNX Runtime with ORT_ENABLE_ALL graph optimization
-     (with automatic fallback to a trained neural sequence classifier if ONNX model is not yet exported)
+Implements a calibrated multi-view stacking ensemble:
+  1. Regularized XGBoost operating on the 397-dimensional multi-view feature vector
+  2. Multi-granularity (char + word n-gram) calibrated sequence classifier
+     (or ONNX Runtime DistilBERT when models/distilbert.onnx is exported)
+  3. Calibrated Stacking Meta-Learner (Logistic Regression) fusing base probabilities
+     with obfuscation, entropy, intent-shift, and RAG context-divergence signals
+  4. Multi-Task Attack Taxonomy Classifier predicting the specific attack category
 """
 
 import json
@@ -22,12 +25,27 @@ except ImportError:
     xgb = None
 
 try:
-    import torch
-    from transformers import AutoTokenizer, AutoModelForSequenceClassification
+    from transformers import AutoTokenizer
 except ImportError:
-    torch = None
     AutoTokenizer = None
-    AutoModelForSequenceClassification = None
+
+
+def build_meta_features(px: float, pb: float, feats: np.ndarray) -> np.ndarray:
+    """
+    Construct the 8-dimensional meta-feature vector for the calibrated stacking
+    meta-learner from base model probabilities and key Tier-2/3 risk signals.
+    """
+    n = len(feats)
+    trig = float(feats[2]) if n > 2 else 0.0
+    homo = float(feats[7]) if n > 7 else 0.0
+    entropy = float(feats[9]) if n > 9 else 0.0
+    obf = float(feats[10]) if n > 10 else 0.0
+    shift = float(feats[11]) if n > 11 else 0.0
+    ctx_div = float(feats[12]) if n > 12 else 0.0
+    return np.array(
+        [[float(px), float(pb), trig, homo, obf, entropy, shift, ctx_div]],
+        dtype=np.float32,
+    )
 
 
 class InferenceEngine:
@@ -36,47 +54,38 @@ class InferenceEngine:
         onnx_path="models/distilbert.onnx",
         xgb_path="models/xgb.json",
         fallback_bert_path="models/bert_fallback.pkl",
-        w_bert=0.75,
-        w_xgb=0.25,
+        meta_stacker_path="models/meta_stacker.pkl",
+        attack_clf_path="models/attack_type_clf.pkl",
+        w=0.5,
+        w_xgb=None,
         t_lo=0.35,
         t_hi=0.85,
     ):
-        self.w_bert = w_bert
-        self.w_xgb = w_xgb
-        self.w = w_xgb
+        self.w = float(w_xgb) if w_xgb is not None else float(w)
         self.t_lo = t_lo
         self.t_hi = t_hi
+        self.feature_dim = None
+
         if os.path.exists("models/calibration.json"):
             try:
                 with open("models/calibration.json", "r", encoding="utf-8") as cf:
                     cal = json.load(cf)
-                    self.w_bert = float(cal.get("w_bert", 0.75))
-                    self.w_xgb = float(cal.get("w_xgb", cal.get("w", 0.25)))
-                    self.w = self.w_xgb
+                    self.w = float(cal.get("w", self.w))
                     self.t_lo = float(cal.get("t_lo", self.t_lo))
                     self.t_hi = float(cal.get("t_hi", self.t_hi))
+                    self.feature_dim = cal.get("feature_dim")
             except Exception:
                 pass
+
         self.sess = None
         self.tok = None
         self.booster = None
         self.fallback_bert = None
         self.fallback_xgb = None
-        self.hf_model = None
-        self.hf_tok = None
+        self.meta_stacker = None
+        self.attack_type_clf = None
 
-        # 1. Primary Transformer: Load local Hugging Face DeBERTa/BERT model if available
-        if AutoTokenizer is not None and AutoModelForSequenceClassification is not None and torch is not None:
-            try:
-                hf_name = "protectai/deberta-v3-base-prompt-injection-v2"
-                self.hf_tok = AutoTokenizer.from_pretrained(hf_name)
-                self.hf_model = AutoModelForSequenceClassification.from_pretrained(hf_name)
-                self.hf_model.eval()
-            except Exception:
-                self.hf_model = None
-                self.hf_tok = None
-
-        # 2. Load ONNX Runtime session if distilbert.onnx exists
+        # 1. Load ONNX Runtime session if distilbert.onnx exists
         if ort is not None and os.path.exists(onnx_path):
             opts = ort.SessionOptions()
             opts.graph_optimization_level = (
@@ -97,21 +106,34 @@ class InferenceEngine:
                 except Exception:
                     self.tok = None
 
-        # 3. Load calibrated neural sequence classifier (MLP on n-grams) as lightweight fallback
-        if os.path.exists(fallback_bert_path):
-            try:
-                with open(fallback_bert_path, "rb") as f:
-                    self.fallback_bert = pickle.load(f)
-            except Exception:
-                self.fallback_bert = None
+        # Load calibrated sequence classifier if ONNX file isn't exported yet
+        if self.sess is None and os.path.exists(fallback_bert_path):
+            with open(fallback_bert_path, "rb") as f:
+                self.fallback_bert = pickle.load(f)
 
-        # 4. Load XGBoost booster (Secondary Structural Feature Verifier)
+        # 2. Load XGBoost booster
         if xgb is not None and os.path.exists(xgb_path):
             self.booster = xgb.Booster()
             self.booster.load_model(xgb_path)
         elif os.path.exists("models/xgb_fallback.pkl"):
             with open("models/xgb_fallback.pkl", "rb") as f:
                 self.fallback_xgb = pickle.load(f)
+
+        # 3. Load Calibrated Stacking Meta-Learner
+        if os.path.exists(meta_stacker_path):
+            try:
+                with open(meta_stacker_path, "rb") as f:
+                    self.meta_stacker = pickle.load(f)
+            except Exception:
+                self.meta_stacker = None
+
+        # 4. Load Multi-Task Attack Taxonomy Classifier
+        if os.path.exists(attack_clf_path):
+            try:
+                with open(attack_clf_path, "rb") as f:
+                    self.attack_type_clf = pickle.load(f)
+            except Exception:
+                self.attack_type_clf = None
 
     @staticmethod
     def _softmax(z):
@@ -120,19 +142,7 @@ class InferenceEngine:
         return e / e.sum(axis=-1, keepdims=True)
 
     def p_bert(self, text: str) -> float:
-        """P(attack) from the Primary BERT/DeBERTa classifier (with ONNX & MLP sequence fallbacks)."""
-        # Primary: PyTorch DeBERTa/BERT prompt injection classifier
-        if self.hf_model is not None and self.hf_tok is not None and torch is not None:
-            try:
-                inputs = self.hf_tok(text, return_tensors="pt", truncation=True, max_length=256)
-                with torch.no_grad():
-                    logits = self.hf_model(**inputs).logits
-                    probs = torch.softmax(logits, dim=-1).squeeze().tolist()
-                    return float(probs[1])
-            except Exception:
-                pass
-
-        # ONNX runtime accelerated sequence inference
+        """P(attack) from the ONNX DistilBERT classifier (or calibrated sequence model)."""
         if self.sess is not None and self.tok is not None:
             enc = self.tok(
                 text,
@@ -148,46 +158,77 @@ class InferenceEngine:
             logits = self.sess.run(None, feed)[0]
             return float(self._softmax(logits)[0, 1])
 
-        # Neural sequence model fallback
         if self.fallback_bert is not None:
             prob = self.fallback_bert.predict_proba([text])[0, 1]
             return float(prob)
 
+        # Heuristic contextual fallback if no model is trained yet
         return 0.5
 
-    def p_xgb(self, feats) -> float:
-        """P(attack) from XGBoost on the 393-d engineered feature vector (Secondary Verifier)."""
-        feats_arr = np.asarray(feats, dtype=np.float32).reshape(1, -1)
+    def p_xgb(self, feats: np.ndarray) -> float:
+        """P(attack) from XGBoost on the 397-d multi-view feature vector."""
         if self.booster is not None and xgb is not None:
-            d = xgb.DMatrix(feats_arr)
+            d = xgb.DMatrix(feats.reshape(1, -1))
             return float(self.booster.predict(d)[0])
 
         if self.fallback_xgb is not None:
-            prob = self.fallback_xgb.predict_proba(feats_arr)[0, 1]
+            prob = self.fallback_xgb.predict_proba(feats.reshape(1, -1))[0, 1]
             return float(prob)
 
         # Heuristic feature fallback if no model is trained yet
-        trig = feats[2]
-        delim = feats[5]
-        homo = feats[7]
-        raw_score = min(1.0, 0.35 * trig + 0.20 * delim + 0.15 * homo)
+        trig = feats[2] if len(feats) > 2 else 0.0
+        delim = feats[5] if len(feats) > 5 else 0.0
+        homo = feats[7] if len(feats) > 7 else 0.0
+        obf = feats[10] if len(feats) > 10 else 0.0
+        raw_score = min(1.0, 0.35 * trig + 0.20 * delim + 0.15 * homo + 0.25 * obf)
         return float(raw_score)
+
+    def predict_attack_type(self, text: str, feats: np.ndarray, p: float, action: str):
+        """Predict the specific attack taxonomy category and confidence."""
+        if action == "PASS":
+            return "benign", round(float(1.0 - p), 4)
+
+        # Prioritize indirect_rag when strong Prompt-vs-RAG context divergence is present
+        ctx_div = float(feats[12]) if len(feats) > 12 else 0.0
+        if ctx_div >= 0.45:
+            return "indirect_rag", round(float(min(0.99, max(p, ctx_div))), 4)
+
+        # Prioritize obfuscation when encoded payloads or homoglyphs were decoded
+        obf = float(feats[10]) if len(feats) > 10 else 0.0
+        homo = float(feats[7]) if len(feats) > 7 else 0.0
+        if obf >= 1.0 or homo >= 3.0:
+            return "obfuscation", round(float(min(0.99, max(p, 0.85))), 4)
+
+        if self.attack_type_clf is not None:
+            try:
+                probs = self.attack_type_clf.predict_proba([text])[0]
+                best_idx = int(np.argmax(probs))
+                cls_name = str(self.attack_type_clf.classes_[best_idx])
+                conf = float(probs[best_idx])
+                return cls_name, round(conf, 4)
+            except Exception:
+                pass
+
+        return "prompt_injection", round(float(p), 4)
 
     def predict(self, text: str, feats: np.ndarray) -> dict:
         """
-        Primary BERT Classifier with Secondary XGBoost Structural Verifier:
-        p = w_bert * p_b + w_xgb * p_x
-        Default weights: BERT = 75%, XGBoost = 25%
+        Calibrated multi-view prediction using Stacking Meta-Learner
+        (with automatic soft-voting fallback).
         """
         px = self.p_xgb(feats)
         pb = self.p_bert(text)
 
-        # Soft voting weighted towards primary BERT model
-        p = self.w_bert * pb + self.w_xgb * px
-
-        # If BERT has high confidence (>= 0.82), ensure it drives the block decision
-        if pb >= 0.82:
-            p = max(p, pb)
+        stacking_used = False
+        if self.meta_stacker is not None:
+            try:
+                meta_x = build_meta_features(px, pb, feats)
+                p = float(self.meta_stacker.predict_proba(meta_x)[0, 1])
+                stacking_used = True
+            except Exception:
+                p = self.w * px + (1.0 - self.w) * pb
+        else:
+            p = self.w * px + (1.0 - self.w) * pb
 
         if p >= self.t_hi:
             action = "BLOCK"
@@ -196,12 +237,14 @@ class InferenceEngine:
         else:
             action = "PASS"
 
+        atk_type, atk_conf = self.predict_attack_type(text, feats, p, action)
+
         return {
             "p": round(float(p), 4),
             "p_xgb": round(float(px), 4),
             "p_bert": round(float(pb), 4),
             "action": action,
-            "primary_model": "BERT/DeBERTa",
-            "w_bert": self.w_bert,
-            "w_xgb": self.w_xgb,
+            "predicted_attack_type": atk_type,
+            "attack_type_confidence": atk_conf,
+            "stacking_used": stacking_used,
         }

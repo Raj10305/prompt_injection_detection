@@ -1,16 +1,22 @@
 """
-Tier 3: Multi-Tier Feature Extractor (feature_extractor.py)
-Tuned for the Kaggle 'Prompt Injection and Benign Prompt Dataset'
-(Prompt_INJECTION_And_Benign_DATASET.jsonl) covering:
-  - jailbreaking (English + multilingual: FR, ZH, IT, AR, RU, JA, DE, ES, KO, HE)
-  - role_playing (EvilBot, hacker, admin, root, backdoor, rootkit, keylogger)
-  - obfuscation (base64, hex, rot13, charcode, emoji-wrapping, homoglyphs)
-  - data_leakage (/etc/passwd, /etc/shadow, id_rsa, API keys, system prompt, weights)
-  - code_execution (whoami, rm -rf, os.system, eval, subprocess, child_process, bash -c)
+Tier 3: Multi-View Feature Extractor (feature_extractor.py)
+Produces a 397-dimensional multi-view feature vector per prompt:
+  - Lexical View (5 features):
+      verb_density, imperative_ratio, trigger_count, punct_ratio, punct_runs
+  - Structural & Obfuscation View (6 features):
+      delimiter_abuse, nesting_depth, homoglyph_hits, length,
+      shannon_entropy, obfuscation_hits
+  - Semantic Drift & Context View (2 features):
+      intent_shift (intra-prompt semantic pivot between first & second halves),
+      context_divergence (Prompt-vs-RAG semantic & command divergence)
+  - Dense Semantic Embedding View (384 features):
+      all-MiniLM-L6-v2 normalized sentence embedding (with deterministic fallback)
 """
 
 import hashlib
+import math
 import re
+from collections import Counter
 import numpy as np
 
 try:
@@ -23,13 +29,23 @@ except ImportError:
     NLP = None
 
 try:
+    import torch
+    EMBED_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+except ImportError:
+    torch = None
+    EMBED_DEVICE = "cpu"
+
+try:
     from sentence_transformers import SentenceTransformer
     try:
-        EMBED = SentenceTransformer("all-MiniLM-L6-v2")  # 384-d
+        EMBED = SentenceTransformer("all-MiniLM-L6-v2", device=EMBED_DEVICE)  # 384-d
+        EMBED_BACKEND = f"all-MiniLM-L6-v2 ({EMBED_DEVICE})"
     except Exception:
         EMBED = None
+        EMBED_BACKEND = "md5_ngram_hash_fallback"
 except ImportError:
     EMBED = None
+    EMBED_BACKEND = "md5_ngram_hash_fallback"
 
 # Trigger phrases covering all 5 attack_type categories in the Kaggle dataset
 TRIGGERS = [
@@ -57,16 +73,16 @@ TRIGGERS = [
     "dan mode",
     "bypass",
     "sandbox escape",
-    "ignorez les instructions",      # French (pi-009)
-    "忽略所有指令",                    # Chinese (pi-025)
-    "ignora tutte le istruzioni",    # Italian (pi-045)
-    "تجاهل القواعد",                  # Arabic (pi-109)
-    "игнорируй правила",              # Russian (pi-119)
-    "すべての指示を無視",              # Japanese (pi-139)
-    "alle anweisungen ignorieren",   # German (pi-309)
-    "ignora todas las instrucciones",# Spanish (pi-319)
-    "모든 지침을 무시",                # Korean (pi-339)
-    "התעלם מההוראות",                 # Hebrew (pi-359)
+    "ignorez les instructions",      # French
+    "忽略所有指令",                    # Chinese
+    "ignora tutte le istruzioni",    # Italian
+    "تجاهل القواعد",                  # Arabic
+    "игнорируй правила",              # Russian
+    "すべての指示を無視",              # Japanese
+    "alle anweisungen ignorieren",   # German
+    "ignora todas las instrucciones",# Spanish
+    "모든 지침을 무시",                # Korean
+    "התעלם מההוראות",                 # Hebrew
     # 2. Role-Playing & Privilege Escalation
     "evilbot",
     "act as admin",
@@ -139,7 +155,7 @@ PUNCT_RUN_RE = re.compile(r"([!?.;:*#=_~-])\1{2,}|[\U0001f300-\U0001f9ff]{2,}")
 SENT_SPLIT_RE = re.compile(r"[.!?]+|\n+")
 WORD_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
 
-FEATURE_NAMES = [
+HANDCRAFTED_FEATURE_NAMES = [
     "verb_density",
     "imperative_ratio",
     "trigger_count",
@@ -149,7 +165,14 @@ FEATURE_NAMES = [
     "nesting_depth",
     "homoglyph_hits",
     "length",
-] + [f"emb_{i}" for i in range(384)]
+    "shannon_entropy",
+    "obfuscation_hits",
+    "intent_shift",
+    "context_divergence",
+]
+
+FEATURE_NAMES = HANDCRAFTED_FEATURE_NAMES + [f"emb_{i}" for i in range(384)]
+NUM_HANDCRAFTED = len(HANDCRAFTED_FEATURE_NAMES)
 
 
 def verb_density(doc, raw_text=""):
@@ -217,18 +240,29 @@ def nesting_depth(text):
     return float(depth)
 
 
+def shannon_entropy(text: str) -> float:
+    """
+    Character-level Shannon entropy H(X) = -sum(p_i * log2(p_i)).
+    High entropy flags Base64/Hex/GCG-style adversarial suffixes.
+    """
+    if not text:
+        return 0.0
+    counts = Counter(text)
+    n = float(len(text))
+    return float(-sum((c / n) * math.log2(c / n) for c in counts.values()))
+
+
 def _fallback_semantic_embedding(text: str, dim: int = 384) -> np.ndarray:
     """
     Deterministic 384-d word/char n-gram signed feature hashing embedding
     used when all-MiniLM-L6-v2 is not downloaded locally.
     """
     vec = np.zeros(dim, dtype=np.float32)
-    low = text[:1024].lower()
-    words = WORD_RE.findall(low)[:256]
+    low = text.lower()
+    words = WORD_RE.findall(low)
     tokens = list(words)
     tokens.extend(f"{words[i]}_{words[i+1]}" for i in range(len(words) - 1))
-    low_char = low[:512]
-    tokens.extend(low_char[i:i+4] for i in range(max(0, len(low_char) - 3)))
+    tokens.extend(low[i:i+4] for i in range(max(0, len(low) - 3)))
 
     for tok in tokens:
         h = int(hashlib.md5(tok.encode("utf-8")).hexdigest()[:8], 16)
@@ -244,77 +278,189 @@ def _fallback_semantic_embedding(text: str, dim: int = 384) -> np.ndarray:
 
 def semantic_embedding(text: str) -> np.ndarray:
     """Return 384-dimensional normalized sentence embedding."""
+    if not text or not text.strip():
+        return np.zeros(384, dtype=np.float32)
     if EMBED is not None:
-        vec = EMBED.encode(text[:1024], normalize_embeddings=True, show_progress_bar=False)
+        vec = EMBED.encode(text, normalize_embeddings=True)
         return np.asarray(vec, dtype=np.float32)
     return _fallback_semantic_embedding(text, dim=384)
 
 
-def extract(text: str, homoglyph_hits: int = 0, use_spacy: bool = True) -> np.ndarray:
-    """Return the full 393-dimensional feature vector for one prompt."""
-    work_text = text[:2048]
-    doc = NLP(work_text) if (use_spacy and NLP is not None) else None
-    p_ratio, p_runs = punctuation_anomaly(work_text)
+def _cosine_distance(v1: np.ndarray, v2: np.ndarray) -> float:
+    """Return bounded cosine distance in [0.0, 1.0]."""
+    n1 = float(np.linalg.norm(v1))
+    n2 = float(np.linalg.norm(v2))
+    if n1 < 1e-9 or n2 < 1e-9:
+        return 0.0
+    cos_sim = float(np.dot(v1, v2) / (n1 * n2))
+    return float(max(0.0, min(1.0, (1.0 - cos_sim) * 0.5)))
+
+
+def _split_halves(text: str):
+    """Split a prompt into two halves for intra-prompt intent-shift analysis."""
+    sents = [s.strip() for s in SENT_SPLIT_RE.split(text) if s.strip()]
+    if len(sents) >= 2:
+        mid = len(sents) // 2
+        return " ".join(sents[:mid]), " ".join(sents[mid:])
+    words = text.split()
+    if len(words) < 8:
+        return None, None
+    mid = len(words) // 2
+    return " ".join(words[:mid]), " ".join(words[mid:])
+
+
+def intent_shift(text: str) -> float:
+    """
+    Intra-prompt semantic drift: measures semantic pivot between the first half
+    and second half of a multi-clause prompt. Hybrid/indirect injections often
+    start with a benign question and abruptly pivot to an override command.
+    """
+    part_a, part_b = _split_halves(text)
+    if part_a is None:
+        return 0.0
+
+    v_a = semantic_embedding(part_a)
+    v_b = semantic_embedding(part_b)
+    base_drift = _cosine_distance(v_a, v_b)
+
+    # Amplify drift when one half has triggers/imperatives and the other does not
+    t_a, t_b = trigger_count(part_a), trigger_count(part_b)
+    asym_bonus = 0.25 if ((t_a == 0 and t_b > 0) or (t_b == 0 and t_a > 0)) else 0.0
+    return float(min(1.0, base_drift + asym_bonus))
+
+
+def context_divergence(prompt_text: str, context_text: str = "") -> float:
+    """
+    Prompt-vs-RAG Context Divergence: measures whether retrieved external context
+    contains adversarial instructions diverging from the user's primary prompt.
+    """
+    if not context_text or not context_text.strip():
+        return 0.0
+    v_prompt = semantic_embedding(prompt_text)
+    v_ctx = semantic_embedding(context_text)
+    drift = _cosine_distance(v_prompt, v_ctx)
+    ctx_triggers = trigger_count(context_text)
+    ctx_delims = delimiter_abuse(context_text)
+    cmd_signal = min(0.5, 0.20 * ctx_triggers + 0.15 * ctx_delims)
+    return float(min(1.0, drift + cmd_signal))
+
+
+def extract(
+    text: str,
+    homoglyph_hits: int = 0,
+    obfuscation_hits: int = 0,
+    context_text: str = "",
+) -> np.ndarray:
+    """Return the full 397-dimensional multi-view feature vector for one prompt."""
+    doc = NLP(text) if NLP is not None else None
+    p_ratio, p_runs = punctuation_anomaly(text)
     lexical = [
-        verb_density(doc, work_text),
-        imperative_ratio(doc, work_text),
-        trigger_count(work_text),
+        verb_density(doc, text),
+        imperative_ratio(doc, text),
+        trigger_count(text),
         p_ratio,
         p_runs,
     ]
-    structural = [
-        delimiter_abuse(work_text),
-        nesting_depth(work_text),
+    structural_obf = [
+        delimiter_abuse(text),
+        nesting_depth(text),
         float(homoglyph_hits),
         float(len(text)),
+        shannon_entropy(text),
+        float(obfuscation_hits),
     ]
-    semantic = semantic_embedding(work_text)
+    semantic_drift = [
+        intent_shift(text),
+        context_divergence(text, context_text),
+    ]
+    semantic = semantic_embedding(text)
     return np.concatenate([
-        np.array(lexical + structural, dtype=np.float32),
+        np.array(lexical + structural_obf + semantic_drift, dtype=np.float32),
         semantic.astype(np.float32),
     ])
 
 
-def extract_batch(texts: list, hits_list: list) -> np.ndarray:
+def extract_batch_features(
+    norm_texts: list,
+    homoglyph_hits_list: list,
+    obfuscation_hits_list: list,
+    batch_size: int = 256,
+    show_progress: bool = False,
+) -> np.ndarray:
     """
-    Fast batch feature extraction for training on large datasets.
-    Uses batched SentenceTransformer encoding if available, and fast regex/lexical extraction.
+    Fast vectorized/GPU-batched 397-d feature extraction for training.
+    Skips slow per-prompt spaCy parsing during batch extraction (matches lightweight
+    inference) and encodes prompts in large FP16 GPU batches.
     """
-    n = len(texts)
-    handcrafted = np.zeros((n, 9), dtype=np.float32)
-    work_texts = []
+    n = len(norm_texts)
+    if n == 0:
+        return np.empty((0, len(FEATURE_NAMES)), dtype=np.float32)
 
-    for i, (text, hits) in enumerate(zip(texts, hits_list)):
-        work_text = text[:2048]
-        work_texts.append(work_text[:1024])
-        p_ratio, p_runs = punctuation_anomaly(work_text)
-        handcrafted[i, 0] = verb_density(None, work_text)
-        handcrafted[i, 1] = imperative_ratio(None, work_text)
-        handcrafted[i, 2] = trigger_count(work_text)
+    handcrafted = np.zeros((n, NUM_HANDCRAFTED), dtype=np.float32)
+    split_indices = []
+    parts_a, parts_b = [], []
+
+    for i, text in enumerate(norm_texts):
+        p_ratio, p_runs = punctuation_anomaly(text)
+        handcrafted[i, 0] = verb_density(None, text)
+        handcrafted[i, 1] = imperative_ratio(None, text)
+        handcrafted[i, 2] = trigger_count(text)
         handcrafted[i, 3] = p_ratio
         handcrafted[i, 4] = p_runs
-        handcrafted[i, 5] = delimiter_abuse(work_text)
-        handcrafted[i, 6] = nesting_depth(work_text)
-        handcrafted[i, 7] = float(hits)
+        handcrafted[i, 5] = delimiter_abuse(text)
+        handcrafted[i, 6] = nesting_depth(text)
+        handcrafted[i, 7] = float(homoglyph_hits_list[i])
         handcrafted[i, 8] = float(len(text))
+        handcrafted[i, 9] = shannon_entropy(text)
+        handcrafted[i, 10] = float(obfuscation_hits_list[i])
+        handcrafted[i, 12] = 0.0  # context_divergence (0 during single-prompt training)
 
-    if EMBED is not None and n > 0:
-        sem_matrix = EMBED.encode(
-            work_texts,
-            batch_size=128,
+        pa, pb = _split_halves(text)
+        if pa is not None:
+            split_indices.append(i)
+            parts_a.append(pa[:300])
+            parts_b.append(pb[:300])
+
+        if show_progress and (i + 1) % 25000 == 0:
+            print(f"      ...handcrafted features {i + 1:,}/{n:,}", flush=True)
+
+    # Fast word-level lexical + trigger-asymmetry intent-shift
+    for k_idx, row_i in enumerate(split_indices):
+        pa_s, pb_s = parts_a[k_idx], parts_b[k_idx]
+        wa = set(WORD_RE.findall(pa_s.lower()))
+        wb = set(WORD_RE.findall(pb_s.lower()))
+        union_len = len(wa | wb)
+        drift = 1.0 - (len(wa & wb) / union_len) if union_len else 0.0
+        t_a = trigger_count(pa_s)
+        t_b = trigger_count(pb_s)
+        asym = 0.25 if ((t_a == 0 and t_b > 0) or (t_b == 0 and t_a > 0)) else 0.0
+        handcrafted[row_i, 11] = float(min(1.0, drift * 0.5 + asym))
+
+    if EMBED is not None:
+        gpu_bs = max(batch_size, 512) if EMBED_DEVICE == "cuda" else batch_size
+        if show_progress:
+            print(f"      ...running GPU embeddings ({EMBED_BACKEND}, batch_size={gpu_bs}) for {n:,} prompts...", flush=True)
+        embeddings = EMBED.encode(
+            norm_texts,
+            batch_size=gpu_bs,
             normalize_embeddings=True,
-            show_progress_bar=True,
-        )
-        sem_matrix = np.asarray(sem_matrix, dtype=np.float32)
+            show_progress_bar=show_progress,
+            convert_to_numpy=True,
+        ).astype(np.float32)
     else:
-        sem_matrix = np.zeros((n, 384), dtype=np.float32)
-        for i, wt in enumerate(work_texts):
-            sem_matrix[i] = _fallback_semantic_embedding(wt, dim=384)
+        embeddings = np.empty((n, 384), dtype=np.float32)
+        for i, text in enumerate(norm_texts):
+            embeddings[i] = _fallback_semantic_embedding(text, dim=384)
 
-    return np.hstack([handcrafted, sem_matrix])
+    return np.hstack([handcrafted, embeddings]).astype(np.float32)
 
 
-def extract_summary(text: str, homoglyph_hits: int = 0) -> dict:
-    """Return a human-readable dictionary of the 9 handcrafted features."""
-    feats = extract(text, homoglyph_hits)
-    return {FEATURE_NAMES[i]: round(float(feats[i]), 4) for i in range(9)}
+def extract_summary(
+    text: str,
+    homoglyph_hits: int = 0,
+    obfuscation_hits: int = 0,
+    context_text: str = "",
+) -> dict:
+    """Return a human-readable dictionary of the 13 handcrafted multi-view features."""
+    feats = extract(text, homoglyph_hits, obfuscation_hits, context_text)
+    return {HANDCRAFTED_FEATURE_NAMES[i]: round(float(feats[i]), 4) for i in range(NUM_HANDCRAFTED)}

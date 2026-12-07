@@ -1,1 +1,10 @@
-{"w_bert": 0.75, "w_xgb": 0.25, "w": 0.25, "t_lo": 0.35, "t_hi": 0.85, "primary_model": "BERT/DeBERTa"}
+{
+  "w": 0.35,
+  "t_lo": 0.38,
+  "t_hi": 0.85,
+  "feature_dim": 397,
+  "embedding_backend": "all-MiniLM-L6-v2 (cuda)",
+  "stacking": true,
+  "trained_on_full_data": true,
+  "dataset": "combined_dataset.jsonl"
+}
