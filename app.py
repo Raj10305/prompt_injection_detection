@@ -586,12 +586,14 @@ def get_stats():
 def get_benchmarks():
     """Return model performance metrics, confusion matrix, and live model details."""
     data = None
-    if os.path.exists("training_results.json"):
-        try:
-            with open("training_results.json", "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = None
+    for results_path in ("models/training_results.json", "training_results.json"):
+        if os.path.exists(results_path):
+            try:
+                with open(results_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                break
+            except Exception:
+                data = None
     if not data:
         data = {
             "dataset": "combined_dataset.jsonl",

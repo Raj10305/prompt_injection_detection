@@ -226,19 +226,18 @@ def annotate_dataset(df: pd.DataFrame) -> pd.DataFrame:
     return annotated
 
 
-def save_as_local_cache(df: pd.DataFrame, out_dir: str = "data"):
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def save_as_local_cache(df: pd.DataFrame, out_dir: str = None):
     """
-    Save the annotated dataframe locally in Parquet, CSV, and JSONL formats matching
+    Save the annotated dataframe locally in JSONL format matching
     the exact schema of data/Prompt_INJECTION_And_Benign_DATASET.jsonl.
     """
+    if out_dir is None:
+        out_dir = os.path.join(PROJECT_ROOT, "data")
     os.makedirs(out_dir, exist_ok=True)
-    parquet_path = os.path.join(out_dir, "guychuk_dataset.parquet")
-    csv_path = os.path.join(out_dir, "guychuk_dataset.csv")
     jsonl_path = os.path.join(out_dir, "guychuk_dataset.jsonl")
-
-    # Save Parquet & CSV
-    df.to_parquet(parquet_path, index=False)
-    df.to_csv(csv_path, index=False)
 
     # Export to JSONL in the standard schema for prompt-injection pipeline
     with open(jsonl_path, "w", encoding="utf-8") as f:
@@ -253,7 +252,7 @@ def save_as_local_cache(df: pd.DataFrame, out_dir: str = "data"):
             }
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-    print(f"\nSaved enriched dataset locally at:\n  - {parquet_path}\n  - {csv_path}\n  - {jsonl_path}")
+    print(f"\nSaved enriched dataset locally at:\n  - {jsonl_path}")
 
 
 if __name__ == "__main__":

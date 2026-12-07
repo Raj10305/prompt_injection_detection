@@ -7,6 +7,11 @@ Run this script to verify and demonstrate that:
   4. Borderline prompts are SANITIZED (malicious trigger stripped) BEFORE reaching Ollama.
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from app import run_pipeline
 from llm_backend import get_installed_ollama_models, select_ollama_model
 

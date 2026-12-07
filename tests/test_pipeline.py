@@ -8,6 +8,11 @@ upgraded Multi-View Pipeline components:
 """
 
 import base64
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from preprocess import normalize, normalize_and_decode, decode_obfuscated_segments
 from feature_extractor import (
     trigger_count,

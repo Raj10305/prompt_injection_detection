@@ -59,7 +59,6 @@ UI_DATASET_PATH = os.path.join(DATA_DIR, "Prompt_INJECTION_And_Benign_DATASET.js
 DEFAULT_JSONL_PATHS = [
     COMBINED_DATASET_PATH,
     UI_DATASET_PATH,
-    r"C:/Users/Raj/.gemini/antigravity/brain/d040a5c9-fd08-42d0-80df-23432c777ee6/.user_uploaded/media_1794293842630_36d5de3e.jsonl",
 ]
 
 # Cap very long documents during feature extraction to keep training fast & memory-safe
@@ -699,7 +698,8 @@ def build_and_train(
         "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 
-    with open("training_results.json", "w", encoding="utf-8") as f:
+    os.makedirs("models", exist_ok=True)
+    with open(os.path.join("models", "training_results.json"), "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
 
     print("\n" + "=" * 72)

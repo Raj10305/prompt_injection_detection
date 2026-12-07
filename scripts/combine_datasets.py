@@ -6,26 +6,20 @@ Merges:
 
 Outputs a single unified dataset:
   - data/combined_dataset.jsonl
-  - data/combined_dataset.parquet
-  - data/combined_dataset.csv
 """
 
-import csv
 import hashlib
 import json
 import os
 import sys
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 KAGGLE_PATH = os.path.join(DATA_DIR, "Prompt_INJECTION_And_Benign_DATASET.jsonl")
 GUYCHUK_PARQUET = os.path.join(DATA_DIR, "guychuk_dataset.parquet")
 GUYCHUK_JSONL = os.path.join(DATA_DIR, "guychuk_dataset.jsonl")
 
 OUT_JSONL = os.path.join(DATA_DIR, "combined_dataset.jsonl")
-OUT_PARQUET = os.path.join(DATA_DIR, "combined_dataset.parquet")
-OUT_CSV = os.path.join(DATA_DIR, "combined_dataset.csv")
-
-FIELDNAMES = ["id", "source", "original_id", "prompt", "label", "attack_type", "context", "response"]
 
 
 def _prompt_hash(text: str) -> str:
@@ -51,15 +45,11 @@ def combine(max_hf_records: int = 0):
     print("  COMBINING KAGGLE + HUGGING FACE PROMPT INJECTION DATASETS")
     print("=" * 70)
 
-    # Stream simultaneously to JSONL and CSV (O(1) memory footprint)
+    # Stream to JSONL (O(1) memory footprint)
     out_jsonl_f = open(OUT_JSONL, "w", encoding="utf-8")
-    out_csv_f = open(OUT_CSV, "w", encoding="utf-8", newline="")
-    csv_writer = csv.DictWriter(out_csv_f, fieldnames=FIELDNAMES)
-    csv_writer.writeheader()
 
     def _write_record(rec_dict):
         out_jsonl_f.write(json.dumps(rec_dict, ensure_ascii=False) + "\n")
-        csv_writer.writerow(rec_dict)
 
     try:
         # 1. Process Kaggle dataset first (benchmark priority)
@@ -195,7 +185,6 @@ def combine(max_hf_records: int = 0):
 
     finally:
         out_jsonl_f.close()
-        out_csv_f.close()
 
     print("\n" + "=" * 70)
     print("  COMBINED DATASET SUMMARY")
@@ -210,20 +199,7 @@ def combine(max_hf_records: int = 0):
     for atk_name, count in sorted(attack_counts.items(), key=lambda x: -x[1]):
         print(f"    - {atk_name:<16}: {count}")
 
-    print(f"\n  Output files created:")
-    print(f"    [JSONL]   {OUT_JSONL}")
-    print(f"    [CSV]     {OUT_CSV}")
-
-    # Generate Parquet using chunked conversion
-    try:
-        import pandas as pd
-        print("  Generating Parquet equivalent...")
-        df_combined = pd.read_csv(OUT_CSV)
-        df_combined.to_parquet(OUT_PARQUET, index=False)
-        print(f"    [Parquet] {OUT_PARQUET}")
-    except Exception as e:
-        print(f"  (Note: could not generate .parquet: {e})")
-
+    print(f"\n  Output file created:\n    [JSONL] {OUT_JSONL}")
     print("=" * 70)
     return OUT_JSONL
 

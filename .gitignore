@@ -9,8 +9,6 @@ venv/
 .venv/
 env/
 ENV/
-env.bak/
-venv.bak/
 
 # Environment variables
 .env
@@ -29,19 +27,15 @@ venv.bak/
 Thumbs.db
 desktop.ini
 
-# Large dataset files (Hugging Face / combined generated artifacts > 100MB)
+# Large offline training datasets (> 100 MB)
 data/*.csv
 data/*.parquet
 data/guychuk_dataset.*
 data/combined_dataset.*
 
-# Keep the lightweight Kaggle benchmark dataset
+# Keep lightweight benchmark sample dataset
 !data/Prompt_INJECTION_And_Benign_DATASET.jsonl
 
-# Logs and temporary files
+# Logs and archives
 *.log
 *.zip
-trained_models/
-fig_8_*.png
-RULES.md
-
