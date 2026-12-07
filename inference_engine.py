@@ -53,7 +53,7 @@ class InferenceEngine:
         self,
         onnx_path="models/distilbert.onnx",
         xgb_path="models/xgb.json",
-        fallback_bert_path="models/bert_fallback.pkl",
+        seq_clf_path="models/seq_classifier.pkl",
         meta_stacker_path="models/meta_stacker.pkl",
         attack_clf_path="models/attack_type_clf.pkl",
         w=0.5,
@@ -106,10 +106,12 @@ class InferenceEngine:
                 except Exception:
                     self.tok = None
 
-        # Load calibrated sequence classifier if ONNX file isn't exported yet
-        if self.sess is None and os.path.exists(fallback_bert_path):
-            with open(fallback_bert_path, "rb") as f:
-                self.fallback_bert = pickle.load(f)
+        # Load Char + Word N-Gram sequence classifier if ONNX file isn't exported
+        if self.sess is None:
+            resolved_seq = seq_clf_path if os.path.exists(seq_clf_path) else "models/bert_fallback.pkl"
+            if os.path.exists(resolved_seq):
+                with open(resolved_seq, "rb") as f:
+                    self.fallback_bert = pickle.load(f)
 
         # 2. Load XGBoost booster
         if xgb is not None and os.path.exists(xgb_path):

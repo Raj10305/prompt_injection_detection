@@ -618,7 +618,7 @@ def build_and_train(
     # Refit Model 2 (Multi-Granularity Sequence Classifier) on 100%
     final_seq = _build_sequence_pipeline()
     final_seq.fit(txt_full_train, y_full_train)
-    with open("models/bert_fallback.pkl", "wb") as f:
+    with open("models/seq_classifier.pkl", "wb") as f:
         pickle.dump(final_seq, f)
 
     # Refit Model 3 (Multi-Task Attack Taxonomy Classifier) on 100% of malicious samples

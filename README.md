@@ -66,7 +66,7 @@ Tested on held-out test splits from combined datasets (`Prompt_INJECTION_And_Ben
 │   └── Prompt_INJECTION_And_Benign_DATASET.jsonl # Benchmark dataset
 ├── models/
 │   ├── xgb.json               # Trained XGBoost model artifact
-│   ├── bert_fallback.pkl      # Sequence classifier fallback
+│   ├── seq_classifier.pkl     # Char + Word N-Gram sequence classifier
 │   └── calibration.json       # Sigmoid calibration parameters
 ├── templates/
 │   └── index.html             # Web dashboard & real-time testing console
