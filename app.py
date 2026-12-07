@@ -29,6 +29,7 @@ from train_model import build_and_train, load_jsonl_dataset
 import training_db
 from llm_backend import (
     OLLAMA_BASE,
+    SIMULATOR_ONLY,
     generate_llm_response,
     get_installed_ollama_models,
     query_ollama_direct,
@@ -255,8 +256,9 @@ def ollama_status():
     return jsonify({
         "host": OLLAMA_BASE,
         "connected": bool(models),
+        "simulator_only": SIMULATOR_ONLY,
         "models": models,
-        "active_model": select_ollama_model() if models else None,
+        "active_model": select_ollama_model(installed=models) if models else ("built-in-simulator" if SIMULATOR_ONLY else None),
     })
 
 
@@ -572,6 +574,7 @@ def get_stats():
         "dataset_size": len(KAGGLE_RECORDS),
         "ollama_model": select_ollama_model(installed=models),
         "ollama_models": models,
+        "simulator_only": SIMULATOR_ONLY,
         "avg_latency_ms": avg_lat,
         "queue": 0,
         "training_db": db_stats,
@@ -612,21 +615,31 @@ def get_benchmarks():
     return jsonify(data)
 
 
-if __name__ == "__main__":
-    # Seed initial audit log with real records from Prompt_INJECTION_And_Benign_DATASET.jsonl
-    for rec_item in KAGGLE_RECORDS[:6]:
-        run_pipeline(rec_item["prompt"], [], meta=rec_item, call_llm=False)
+def _seed_initial_audit_logs():
+    """Seed initial audit log records once per worker process if empty."""
+    if not AUDIT_LOGS and KAGGLE_RECORDS:
+        for rec_item in KAGGLE_RECORDS[:6]:
+            run_pipeline(rec_item["prompt"], [], meta=rec_item, call_llm=False)
 
+
+_seed_initial_audit_logs()
+
+
+if __name__ == "__main__":
     models = get_installed_ollama_models()
     print("\n" + "=" * 60)
-    if models:
+    if SIMULATOR_ONLY:
+        print("  Upstream mode    : Built-in Simulator (SIMULATOR_ONLY=1)")
+    elif models:
         print(f"  Ollama connected at {OLLAMA_BASE}")
         print(f"  Installed models : {models}")
-        print(f"  Active model     : {select_ollama_model()}")
+        print(f"  Active model     : {select_ollama_model(installed=models)}")
     else:
         print(f"  Ollama NOT reachable at {OLLAMA_BASE}")
         print("  Start Ollama (open the app or run `ollama serve`) and refresh the page.")
     print("=" * 60)
 
-    print("\nStarting Prompt Injection Detection Middleware on http://127.0.0.1:5000")
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "5000"))
+    print(f"\nStarting Prompt Injection Detection Middleware on http://{host}:{port}")
+    app.run(host=host, port=port, debug=False)

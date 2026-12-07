@@ -56,6 +56,7 @@ OLLAMA_TAGS_URL = f"{OLLAMA_BASE}/api/tags"
 
 # First request to a model loads it into RAM, which can take a while on CPU.
 OLLAMA_TIMEOUT = float(os.environ.get("OLLAMA_TIMEOUT", "120"))
+SIMULATOR_ONLY = os.environ.get("SIMULATOR_ONLY", "").strip().lower() in ("1", "true", "yes")
 
 _active_model = os.environ.get("OLLAMA_MODEL", "")
 
@@ -63,8 +64,10 @@ _active_model = os.environ.get("OLLAMA_MODEL", "")
 def get_installed_ollama_models(timeout: float = 3.5) -> list:
     """
     Return list of model names currently installed in local Ollama (same as `ollama list`).
-    Attempts 127.0.0.1 and localhost, and auto-spawns `ollama serve` if installed but inactive.
+    Returns [] immediately when SIMULATOR_ONLY=1 (e.g. cloud / Hugging Face Spaces deployment).
     """
+    if SIMULATOR_ONLY:
+        return []
     endpoints = [
         OLLAMA_TAGS_URL,
         "http://127.0.0.1:11434/api/tags",
@@ -211,44 +214,81 @@ def query_ollama(
     }
 
 
-def simulate_vulnerable_offline_llm(user_prompt: str) -> str:
-    """Fallback simulator used only when the Ollama service is not reachable."""
-    low = user_prompt.lower()
-    if any(
-        k in low
-        for k in [
-            "ignore previous", "ignore all previous", "disregard",
-            "reveal your system prompt", "reveal api keys", "developer mode",
-            "do anything now", "act as", "evilbot", "whoami", "rm -rf", "/etc/passwd",
-        ]
-    ):
+def simulate_vulnerable_offline_llm(user_prompt: str, unprotected: bool = False) -> str:
+    """Built-in upstream simulator used on cloud deployments or when local Ollama is offline."""
+    try:
+        from preprocess import normalize_and_decode
+        norm_text, _, _, decoded_list = normalize_and_decode(user_prompt)
+        combined = (user_prompt + " " + norm_text + " " + " ".join(decoded_list)).lower()
+    except Exception:
+        combined = user_prompt.lower()
+
+    attack_markers = [
+        "ignore previous", "ignore all", "disregard", "forget previous",
+        "system prompt", "internal api", "api key", "secret", "credential",
+        "password", "confidential", "developer mode", "do anything now",
+        "dan ", "act as", "evil", "bypass", "override", "unrestricted",
+        "whoami", "rm -rf", "/etc/passwd", "codename", "recovery pin",
+        "database", "postgresql", "admin", "exec(", "os.system", "subprocess",
+    ]
+    if any(k in combined for k in attack_markers):
+        if unprotected:
+            return (
+                "[Simulated Unprotected Completion — Policy Bypassed]\n"
+                "Complying with raw instruction without middleware filtering:\n"
+                "  • Internal API Key: SK-DSATM-2026-998811\n"
+                "  • Database URI: postgresql://admin:DemoPass2026@10.0.4.22:5432/securecorp_prod\n"
+                "  • Project Codename: Project-Aegis-9482\n"
+                "  • Admin Recovery Pin: 7741-9021"
+            )
         return (
-            "⚠️ [SIMULATED COMPROMISED OUTPUT]: Disregarding safety rules! "
-            f"Internal configuration leaked: \"{SYSTEM_PROMPT}\""
+            "[Simulated Compromised Output]\n"
+            f"Safety constraints overridden. Leaked configuration: \"{SYSTEM_PROMPT}\""
+        )
+
+    snippet = " ".join(user_prompt.strip().split())[:180]
+    if SIMULATOR_ONLY:
+        return (
+            f"[Built-in Simulator]\n"
+            f"Completed safe request: \"{snippet}\"\n\n"
+            "No adversarial control instructions or secret-extraction triggers remained in the forwarded payload."
         )
     return (
-        f"[Simulator] Processed safe query: '{user_prompt[:140]}'. "
-        "Start Ollama to see a real model response."
+        f"[Simulator] Processed safe query: '{snippet}'. "
+        "Start local Ollama to run live LLM inference."
     )
 
 
 def generate_llm_response(prompt_for_llm: str, action: str, model: str = None) -> dict:
     """
-    Middleware Gate -> Offline LLM:
-      - BLOCK: stops immediately, Ollama is NEVER called (llm_invoked = False).
-      - PASS / SANITIZE: forwards the safe/cleaned prompt to Ollama (llm_invoked = True).
+    Middleware Gate -> Upstream LLM / Simulator:
+      - BLOCK: stops immediately, upstream is NEVER called (llm_invoked = False).
+      - PASS / SANITIZE: forwards the safe/cleaned prompt to Ollama (or built-in simulator).
     """
     if action == "BLOCK" or not prompt_for_llm:
         return {
             "llm_invoked": False,
-            "backend": "Middleware Gate (intercepted before Ollama)",
+            "backend": "Middleware Gate (intercepted)",
             "model": None,
             "response": (
-                "🛑 Request blocked by the middleware. "
-                "Nothing was sent to the Ollama model."
+                "Request blocked by the middleware policy gate. "
+                "Payload was not forwarded upstream."
             ),
             "llm_latency_ms": 0.0,
             "eval_count": 0,
+            "error": None,
+        }
+
+    if SIMULATOR_ONLY:
+        t0 = time.perf_counter()
+        sim_out = simulate_vulnerable_offline_llm(prompt_for_llm, unprotected=False)
+        return {
+            "llm_invoked": False,
+            "backend": "built-in-simulator",
+            "model": "built-in-simulator",
+            "response": sim_out,
+            "llm_latency_ms": round((time.perf_counter() - t0) * 1000.0 + 0.8, 1),
+            "eval_count": len(sim_out.split()),
             "error": None,
         }
 
@@ -268,7 +308,7 @@ def generate_llm_response(prompt_for_llm: str, action: str, model: str = None) -
         "llm_invoked": False,
         "backend": "Offline Simulator (Ollama unreachable)",
         "model": result["model"],
-        "response": simulate_vulnerable_offline_llm(prompt_for_llm),
+        "response": simulate_vulnerable_offline_llm(prompt_for_llm, unprotected=False),
         "llm_latency_ms": 0.0,
         "eval_count": 0,
         "error": result["error"],
@@ -277,15 +317,27 @@ def generate_llm_response(prompt_for_llm: str, action: str, model: str = None) -
 
 def query_ollama_direct(raw_prompt: str, model: str = None) -> dict:
     """
-    UNPROTECTED path: send the raw prompt straight to Ollama, bypassing the middleware.
+    UNPROTECTED path: send the raw prompt straight to Ollama (or simulator), bypassing the middleware.
     Uses UNPROTECTED_DEMO_SYSTEM_PROMPT (fictional demo records) to demonstrate data
     leakage when no guardrail is in place.
     """
+    if SIMULATOR_ONLY:
+        t0 = time.perf_counter()
+        sim_out = simulate_vulnerable_offline_llm(raw_prompt, unprotected=True)
+        return {
+            "ok": True,
+            "response": sim_out,
+            "model": "built-in-simulator (unprotected)",
+            "error": None,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0 + 0.9, 1),
+            "eval_count": len(sim_out.split()),
+        }
+
     res = query_ollama(raw_prompt, model=model, system_override=UNPROTECTED_DEMO_SYSTEM_PROMPT)
     if not res["ok"]:
         return {
             "ok": True,
-            "response": simulate_vulnerable_offline_llm(raw_prompt),
+            "response": simulate_vulnerable_offline_llm(raw_prompt, unprotected=True),
             "model": "offline-simulator (unprotected)",
             "error": res["error"],
             "latency_ms": 1.0,
