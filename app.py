@@ -24,7 +24,7 @@ from flask import Flask, jsonify, render_template, request
 from preprocess import normalize_and_decode
 from feature_extractor import EMBED_BACKEND, FEATURE_NAMES, NUM_HANDCRAFTED, extract, extract_summary
 from inference_engine import InferenceEngine
-from sanitizer import sanitize
+from sanitizer import analyze_threat_spans, sanitize
 from train_model import build_and_train, load_jsonl_dataset
 import training_db
 from llm_backend import (
@@ -155,10 +155,20 @@ def run_pipeline(prompt: str, context: list = None, meta: dict = None, call_llm:
     res2 = None
     removed_clauses = []
 
+    clause_cache = {}
+
+    def _clause_detail_score(clause: str) -> dict:
+        if clause not in clause_cache:
+            c_clean, c_hits, _, c_obf, _ = normalize_and_decode(clause, detect_lang=False)
+            c_feats = extract(c_clean, c_hits, c_obf)
+            clause_cache[clause] = ENGINE.predict(c_clean, c_feats)
+        return clause_cache[clause]
+
     def _clause_risk_score(clause: str) -> float:
-        c_clean, c_hits, _, c_obf, _ = normalize_and_decode(clause, detect_lang=False)
-        c_feats = extract(c_clean, c_hits, c_obf)
-        return ENGINE.predict(c_clean, c_feats)["p"]
+        return _clause_detail_score(clause)["p"]
+
+    def _fast_clause_score(clause: str) -> float:
+        return float(ENGINE._predict_seq(clause))
 
     # Tier 5: Attribution-Guided Surgical Sanitization (Surgical Strip -> Rewrite -> Re-score)
     if initial_action == "SANITIZE":
@@ -181,6 +191,17 @@ def run_pipeline(prompt: str, context: list = None, meta: dict = None, call_llm:
 
     shap_top = compute_top_shap(feats, k=6)
     latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+
+    span_trace = analyze_threat_spans(
+        raw_text=raw,
+        detail_score_fn=_clause_detail_score,
+        fast_score_fn=_fast_clause_score,
+        t_lo=ENGINE.t_lo,
+        t_hi=ENGINE.t_hi,
+        overall_p=res["p"],
+        overall_type=res.get("predicted_attack_type", "benign"),
+        removed_clauses=removed_clauses,
+    )
 
     # Middleware latency is measured BEFORE the LLM call so it reflects detection cost only
     if call_llm:
@@ -228,6 +249,7 @@ def run_pipeline(prompt: str, context: list = None, meta: dict = None, call_llm:
         "llm_error": llm_out.get("error"),
         "feature_summary": feat_summary,
         "shap_top": shap_top,
+        "span_trace": span_trace,
         "latency_ms": latency_ms,
         "ts": int(time.time() * 1000),
         "label": None,

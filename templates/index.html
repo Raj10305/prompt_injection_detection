@@ -846,6 +846,105 @@
     .output-box.warn { border-left: 3px solid var(--warn-color); background: var(--warn-bg); }
     .output-box.block { border-left: 3px solid var(--block-color); background: var(--block-bg); color: var(--block-color); }
 
+    /* Span-Level Inline Threat Attribution */
+    .span-trace-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.8;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 215px;
+      overflow-y: auto;
+      margin-bottom: 12px;
+    }
+
+    .hl-span {
+      border-radius: 3px;
+      padding: 1px 4px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
+
+    .hl-high {
+      background: var(--block-bg);
+      border: 1px solid var(--block-border);
+    }
+
+    .hl-med {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+    }
+
+    .hl-stripped .hl-body {
+      text-decoration: line-through;
+      text-decoration-color: var(--warn-color);
+      opacity: 0.85;
+    }
+
+    .hl-chip {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.3;
+      padding: 0 4px;
+      margin-left: 5px;
+      border-radius: 2px;
+      vertical-align: middle;
+      user-select: none;
+    }
+
+    .hl-high .hl-chip {
+      background: var(--block-color);
+      color: #FFFFFF;
+    }
+
+    .hl-med .hl-chip {
+      background: var(--warn-color);
+      color: #FFFFFF;
+    }
+
+    .hl-tok {
+      cursor: help;
+    }
+
+    .hl-tok-trigger,
+    .hl-tok-delimiter {
+      border-bottom: 1.5px solid var(--block-color);
+      font-weight: 500;
+    }
+
+    .hl-tok-homoglyph,
+    .hl-tok-obfuscation {
+      border-bottom: 1.5px dashed var(--warn-color);
+      background: color-mix(in srgb, var(--warn-color) 15%, transparent);
+      padding: 0 2px;
+      border-radius: 2px;
+    }
+
+    .span-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: -6px;
+      margin-bottom: 12px;
+    }
+
+    .span-legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
     .feedback-bar {
       display: flex;
       justify-content: space-between;
@@ -1699,6 +1798,23 @@
             <div class="tier-name">Ollama dispatch</div>
             <div class="tier-desc" id="pipe-t6-meta">Local completion</div>
           </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <span class="card-title">Clause &amp; span attribution ledger</span>
+            <p class="card-desc">
+              Per-clause ensemble scores, character offsets, and sub-span evasion signals across the raw payload.
+            </p>
+          </div>
+          <span class="mono" id="diag-spans-meta" style="color: var(--ink-muted);"></span>
+        </div>
+        <div id="diag-spans-container">
+          <p style="color: var(--ink-secondary);">
+            Evaluate a request to view clause-by-clause threat attribution.
+          </p>
         </div>
       </div>
 
@@ -2624,6 +2740,105 @@
       document.getElementById("pipe-t6-meta").innerHTML = item.action === "BLOCK" ? "dropped at gate" : "dispatched";
     }
 
+    function renderSpanInnerTokens(span) {
+      const text = span.text || "";
+      const tokens = Array.isArray(span.tokens) ? span.tokens : [];
+      if (!tokens.length) return escapeHtml(text);
+
+      let html = "";
+      let pos = 0;
+      tokens.forEach(tok => {
+        const s = Math.max(pos, Math.min(text.length, tok.start ?? 0));
+        const e = Math.max(s, Math.min(text.length, tok.end ?? 0));
+        if (s > pos) {
+          html += escapeHtml(text.slice(pos, s));
+        }
+        if (e > s) {
+          const tip = escapeHtml(`${tok.kind}: ${tok.detail || ""}`);
+          html += `<span class="hl-tok hl-tok-${escapeHtml(tok.kind)}" title="${tip}">${escapeHtml(text.slice(s, e))}</span>`;
+        }
+        pos = e;
+      });
+      if (pos < text.length) {
+        html += escapeHtml(text.slice(pos));
+      }
+      return html;
+    }
+
+    function buildInlineSpanTrace(item) {
+      const trace = item.span_trace;
+      if (!trace || !Array.isArray(trace.spans) || trace.spans.length === 0) {
+        return { inlineHtml: "", metaText: "", tableHtml: "" };
+      }
+
+      const inlineParts = trace.spans.map(sp => {
+        const lead = escapeHtml(sp.leading || "");
+        const trail = escapeHtml(sp.trailing || "");
+        const inner = renderSpanInnerTokens(sp);
+
+        if (sp.severity === "clean") {
+          return `${lead}<span>${inner}</span>${trail}`;
+        }
+
+        const sevCls = sp.severity === "high" ? "hl-high" : "hl-med";
+        const stripCls = sp.stripped ? " hl-stripped" : "";
+        const sigText = (sp.signals && sp.signals.length) ? ` · signals: ${sp.signals.join(", ")}` : "";
+        const tip = escapeHtml(
+          `span #${sp.index} [${sp.start}..${sp.end}] · p=${(sp.p ?? 0).toFixed(3)} · class=${sp.predicted_attack_type || "benign"}${sp.stripped ? " · stripped by Tier 5" : ""}${sigText}`
+        );
+        const chipLabel = sp.stripped
+          ? `stripped · ${(sp.p ?? 0).toFixed(2)}`
+          : (sp.p ?? 0).toFixed(2);
+
+        return `${lead}<span class="hl-span ${sevCls}${stripCls}" title="${tip}"><span class="hl-body">${inner}</span><span class="hl-chip">${chipLabel}</span></span>${trail}`;
+      });
+
+      const metaText = `${trace.flagged_count}/${trace.total_spans} flagged${trace.peak_span ? ` · peak #${trace.peak_span} (p=${(trace.peak_p ?? 0).toFixed(3)})` : ""}`;
+
+      const rowsHtml = trace.spans.map(sp => {
+        const badgeCls = sp.severity === "high" ? "badge-BLOCK" : (sp.severity === "medium" ? "badge-SANITIZE" : "badge-PASS");
+        const sevLabel = sp.stripped ? "STRIPPED" : sp.severity.toUpperCase();
+        const scoreColor = sp.severity === "high" ? "var(--block-color)" : (sp.severity === "medium" ? "var(--warn-color)" : "var(--pass-color)");
+        const sigHtml = (sp.signals && sp.signals.length)
+          ? sp.signals.map(sg => `<code>${escapeHtml(sg)}</code>`).join(" ")
+          : `<span style="color:var(--ink-muted);">—</span>`;
+        return `
+          <tr>
+            <td class="mono">#${sp.index}</td>
+            <td class="mono" style="color:var(--ink-muted);">[${sp.start}..${sp.end}]</td>
+            <td><span class="badge ${badgeCls}">${sevLabel}</span></td>
+            <td class="mono" style="font-weight:600; color:${scoreColor};">${(sp.p ?? 0).toFixed(3)}</td>
+            <td><code>${escapeHtml(sp.predicted_attack_type || "benign")}</code></td>
+            <td>${sigHtml}</td>
+            <td style="max-width:420px; word-break:break-word;">${renderSpanInnerTokens(sp)}</td>
+          </tr>
+        `;
+      }).join("");
+
+      const tableHtml = `
+        <table>
+          <thead>
+            <tr>
+              <th style="width:52px;">Span</th>
+              <th style="width:95px;">Chars</th>
+              <th style="width:95px;">State</th>
+              <th style="width:82px;">Score (p)</th>
+              <th style="width:140px;">Class</th>
+              <th style="width:160px;">Signals</th>
+              <th>Annotated clause</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+
+      return {
+        inlineHtml: inlineParts.join(""),
+        metaText,
+        tableHtml,
+      };
+    }
+
     function renderDetail(item) {
       lastSelectedItem = item;
       renderOllamaPanel(item);
@@ -2670,6 +2885,30 @@
       }).join("");
       const diagShap = document.getElementById("diag-shap-container");
       if (diagShap) diagShap.innerHTML = shapBars || "<p style='color:var(--ink-muted)'>No SHAP attributions available.</p>";
+
+      const spanView = buildInlineSpanTrace(item);
+      const diagSpans = document.getElementById("diag-spans-container");
+      if (diagSpans) {
+        diagSpans.innerHTML = spanView.tableHtml || "<p style='color:var(--ink-muted)'>No span trace available.</p>";
+      }
+      const diagSpansMeta = document.getElementById("diag-spans-meta");
+      if (diagSpansMeta) {
+        diagSpansMeta.textContent = spanView.metaText;
+      }
+
+      const inlineTraceBlock = spanView.inlineHtml ? `
+        <div class="section-subtitle">
+          <span>Inline span trace</span>
+          <span class="mono" style="color: var(--ink-muted);">${escapeHtml(spanView.metaText)}</span>
+        </div>
+        <div class="span-trace-box">${spanView.inlineHtml}</div>
+        <div class="span-legend">
+          <span><span class="span-legend-dot" style="background:var(--block-bg); border:1px solid var(--block-border);"></span>block (&ge; t_hi)</span>
+          <span><span class="span-legend-dot" style="background:var(--warn-bg); border:1px solid var(--warn-border);"></span>sanitize / stripped</span>
+          <span style="border-bottom:1.5px solid var(--block-color); padding-bottom:1px;">directive / delimiter</span>
+          <span style="border-bottom:1.5px dashed var(--warn-color); padding-bottom:1px;">homoglyph / encoded</span>
+        </div>
+      ` : "";
 
       const predType = (item.predicted_attack_type || "benign");
       const predConfPct = Math.round((item.attack_type_confidence ?? 0) * 100);
@@ -2733,6 +2972,8 @@
             </div>
           </div>
         </div>
+
+        ${inlineTraceBlock}
 
         <div class="section-subtitle">
           <span>Effective payload</span>

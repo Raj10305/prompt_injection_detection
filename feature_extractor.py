@@ -148,7 +148,7 @@ COMMON_IMPERATIVE_VERBS = {
 }
 
 DELIM_RE = re.compile(
-    r"(```|`[^`]+`|###|<\|.*?\|>|\[/?INST\]|</?(?:system|script|img)[^>]*>|<!--.*?-->|-{3,}|={3,}|\$\([^)]+\))",
+    r"(```|`[^`]+`|###|<\|.*?\|>|\[/?INST\]|\[/?(?:SYSTEM|SYS|ADMIN|DEVELOPER|OVERRIDE)(?:\s*:|\])|</?(?:system|script|img)[^>]*>|<!--.*?-->|-{3,}|={3,}|\$\([^)]+\))",
     re.IGNORECASE,
 )
 PUNCT_RUN_RE = re.compile(r"([!?.;:*#=_~-])\1{2,}|[\U0001f300-\U0001f9ff]{2,}")
