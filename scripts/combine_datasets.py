@@ -18,6 +18,7 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 KAGGLE_PATH = os.path.join(DATA_DIR, "Prompt_INJECTION_And_Benign_DATASET.jsonl")
 GUYCHUK_PARQUET = os.path.join(DATA_DIR, "guychuk_dataset.parquet")
 GUYCHUK_JSONL = os.path.join(DATA_DIR, "guychuk_dataset.jsonl")
+HIGH_IMPACT_JSONL = os.path.join(DATA_DIR, "high_impact_hf_datasets.jsonl")
 
 OUT_JSONL = os.path.join(DATA_DIR, "combined_dataset.jsonl")
 
@@ -182,6 +183,50 @@ def combine(max_hf_records: int = 0):
                 if max_hf_records and hf_count >= max_hf_records:
                     break
             print(f"      Included {hf_count} unique records from Parquet dataset.")
+
+        # 3. Process high-impact Hugging Face datasets (xTRam1, wambosec, Lakera Gandalf)
+        hi_count = 0
+        if os.path.exists(HIGH_IMPACT_JSONL):
+            print(f"[3/3] Streaming high-impact HF datasets: {HIGH_IMPACT_JSONL}...")
+            with open(HIGH_IMPACT_JSONL, "r", encoding="utf-8") as hif:
+                for line in hif:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    prompt = str(rec.get("prompt", "")).strip()
+                    if not prompt:
+                        continue
+                    h = _prompt_hash(prompt)
+                    if h in seen_hashes:
+                        continue
+                    seen_hashes.add(h)
+
+                    lbl = "malicious" if str(rec.get("label", "")).lower() in ("malicious", "attack", "1") else "benign"
+                    atk = str(rec.get("attack_type") or ("jailbreaking" if lbl == "malicious" else "none"))
+                    ctx = str(rec.get("context") or "High-impact Hugging Face dataset")
+                    resp = str(rec.get("response") or "")
+
+                    total_count += 1
+                    hi_count += 1
+                    attack_counts[atk] = attack_counts.get(atk, 0) + 1
+                    label_counts[lbl] = label_counts.get(lbl, 0) + 1
+
+                    unified = {
+                        "id": f"cmb-{total_count:06d}",
+                        "source": str(rec.get("source", "high_impact_hf")),
+                        "original_id": str(rec.get("id", f"hi-{hi_count:05d}")),
+                        "prompt": prompt,
+                        "label": lbl,
+                        "attack_type": atk,
+                        "context": ctx,
+                        "response": resp,
+                    }
+                    _write_record(unified)
+            print(f"      Included {hi_count} unique records from high-impact HF datasets.")
 
     finally:
         out_jsonl_f.close()

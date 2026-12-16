@@ -27,15 +27,23 @@ ENV/
 Thumbs.db
 desktop.ini
 
-# Large offline training datasets (> 100 MB)
+# Large offline training datasets & caches
 data/*.csv
 data/*.parquet
 data/guychuk_dataset.*
 data/combined_dataset.*
+data/high_impact_hf_datasets.*
+data/hf_high_impact_cache/
+models/cache/
 
 # Keep lightweight benchmark sample dataset
 !data/Prompt_INJECTION_And_Benign_DATASET.jsonl
 
-# Logs and archives
+# Logs, archives, media, and local office documents
 *.log
 *.zip
+*.rar
+*.7z
+*.mp4
+*.pptx
+*.docx

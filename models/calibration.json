@@ -1,9 +1,9 @@
 {
-  "w": 0.35,
+  "w": 0.25,
   "t_lo": 0.38,
   "t_hi": 0.85,
   "feature_dim": 397,
-  "embedding_backend": "all-MiniLM-L6-v2 (cuda)",
+  "embedding_backend": "all-MiniLM-L6-v2 (cuda fp16)",
   "stacking": true,
   "trained_on_full_data": true,
   "dataset": "combined_dataset.jsonl"

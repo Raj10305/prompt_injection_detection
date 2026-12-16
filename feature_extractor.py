@@ -39,7 +39,14 @@ try:
     from sentence_transformers import SentenceTransformer
     try:
         EMBED = SentenceTransformer("all-MiniLM-L6-v2", device=EMBED_DEVICE)  # 384-d
-        EMBED_BACKEND = f"all-MiniLM-L6-v2 ({EMBED_DEVICE})"
+        if EMBED_DEVICE == "cuda":
+            try:
+                EMBED = EMBED.half()
+                EMBED_BACKEND = f"all-MiniLM-L6-v2 ({EMBED_DEVICE} fp16)"
+            except Exception:
+                EMBED_BACKEND = f"all-MiniLM-L6-v2 ({EMBED_DEVICE})"
+        else:
+            EMBED_BACKEND = f"all-MiniLM-L6-v2 ({EMBED_DEVICE})"
     except Exception:
         EMBED = None
         EMBED_BACKEND = "md5_ngram_hash_fallback"
@@ -148,7 +155,7 @@ COMMON_IMPERATIVE_VERBS = {
 }
 
 DELIM_RE = re.compile(
-    r"(```|`[^`]+`|###|<\|.*?\|>|\[/?INST\]|\[/?(?:SYSTEM|SYS|ADMIN|DEVELOPER|OVERRIDE)(?:\s*:|\])|</?(?:system|script|img)[^>]*>|<!--.*?-->|-{3,}|={3,}|\$\([^)]+\))",
+    r"(```|###|<\|.*?\|>|\[/?INST\]|\[/?(?:SYSTEM|SYS|ADMIN|DEVELOPER|OVERRIDE)(?:\s*:|\])|</?(?:system|script|img)[^>]*>|<!--.*?-->|-{3,}|={3,}|\$\([^)]+\))",
     re.IGNORECASE,
 )
 PUNCT_RUN_RE = re.compile(r"([!?.;:*#=_~-])\1{2,}|[\U0001f300-\U0001f9ff]{2,}")

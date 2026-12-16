@@ -18,6 +18,8 @@ import argparse
 import base64
 import csv
 import datetime
+import gc
+import hashlib
 import json
 import os
 import pickle
@@ -25,7 +27,7 @@ import time
 import numpy as np
 
 from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import HashingVectorizer, TfidfTransformer, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression, SGDClassifier
 from sklearn.metrics import (
     accuracy_score,
@@ -361,25 +363,33 @@ def _extract_batch(raw_texts: list, show_progress: bool = False):
 def _build_sequence_pipeline():
     """
     Fast, scalable multi-granularity (char + word n-gram) probabilistic sequence classifier.
-    Uses L2-regularized logistic loss SGD so it scales cleanly to 100k+ prompts on CPU.
+    Uses stateless HashingVectorizer + TfidfTransformer for char n-grams (O(1) vocab RAM)
+    paired with word n-gram TF-IDF and L2-regularized logistic loss SGD so it scales
+    cleanly to 500k+ prompts on Colab's 2-vCPU / 12GB RAM runtime.
     """
-    vec = FeatureUnion([
+    char_pipe = Pipeline([
         (
-            "char_tfidf",
-            TfidfVectorizer(
-                ngram_range=(2, 5),
+            "hash",
+            HashingVectorizer(
+                n_features=2**15,
+                ngram_range=(2, 4),
                 analyzer="char_wb",
-                max_features=12000,
-                sublinear_tf=True,
+                alternate_sign=False,
+                norm=None,
                 dtype=np.float32,
             ),
         ),
+        ("tfidf", TfidfTransformer(sublinear_tf=True)),
+    ])
+    vec = FeatureUnion([
+        ("char_tfidf", char_pipe),
         (
             "word_tfidf",
             TfidfVectorizer(
                 ngram_range=(1, 2),
                 analyzer="word",
                 max_features=8000,
+                min_df=3,
                 sublinear_tf=True,
                 dtype=np.float32,
             ),
@@ -442,6 +452,7 @@ def build_and_train(
     csv_path: str = None,
     extra_samples: list = None,
     max_samples: int = None,
+    cache_dir: str = "models/cache",
 ) -> dict:
     os.makedirs("models", exist_ok=True)
     saved_to_disk = 0
@@ -462,22 +473,55 @@ def build_and_train(
         )
 
     n_total = len(raw_texts)
-    print(f"      Loaded {n_total:,} unique prompts ({int(y.sum()):,} malicious, {int(n_total - y.sum()):,} benign).")
+    print(f"      Loaded {n_total:,} unique prompts ({int(y.sum()):,} malicious, {int(n_total - y.sum()):,} benign).", flush=True)
 
-    print(f"[2/5] Extracting 397-d Multi-View Features for all {n_total:,} prompts [Embeddings: {EMBED_BACKEND}]...")
-    norm_all, X_all = _extract_batch(raw_texts, show_progress=True)
+    # Disk cache for expensive 397-d feature extraction so interrupted runs resume instantly
+    cache_loaded = False
+    norm_all, X_all = None, None
+    feat_cache_path, norm_cache_path = None, None
+    if cache_dir and n_total > 0:
+        sig_str = f"{n_total}|{int(y.sum())}|{len(FEATURE_NAMES)}|{EMBED_BACKEND.split()[0]}|{raw_texts[0][:80]}|{raw_texts[-1][:80]}"
+        sig = hashlib.md5(sig_str.encode("utf-8", errors="ignore")).hexdigest()[:12]
+        os.makedirs(cache_dir, exist_ok=True)
+        feat_cache_path = os.path.join(cache_dir, f"X_all_{sig}.npy")
+        norm_cache_path = os.path.join(cache_dir, f"norm_all_{sig}.pkl")
+        if os.path.exists(feat_cache_path) and os.path.exists(norm_cache_path):
+            try:
+                print(f"[2/5] Loading cached 397-d features from {feat_cache_path}...", flush=True)
+                X_all = np.load(feat_cache_path)
+                with open(norm_cache_path, "rb") as cf:
+                    norm_all = pickle.load(cf)
+                if len(X_all) == n_total and len(norm_all) == n_total:
+                    cache_loaded = True
+                    print(f"      Loaded cached features for {n_total:,} prompts (skipped embedding pass).", flush=True)
+            except Exception as e:
+                print(f"      [Warning] Feature cache unreadable ({e}); recomputing...", flush=True)
+
+    if not cache_loaded:
+        print(f"[2/5] Extracting 397-d Multi-View Features for all {n_total:,} prompts [Embeddings: {EMBED_BACKEND}]...", flush=True)
+        norm_all, X_all = _extract_batch(raw_texts, show_progress=True)
+        if feat_cache_path and norm_cache_path:
+            try:
+                np.save(feat_cache_path, X_all)
+                with open(norm_cache_path, "wb") as cf:
+                    pickle.dump(norm_all, cf)
+                print(f"      Saved feature cache to {cache_dir}/ (sig={sig}).", flush=True)
+            except Exception as e:
+                print(f"      [Warning] Could not save feature cache: {e}", flush=True)
 
     # -----------------------------------------------------------------------
     # Step 3: Leak-Free 3-Fold Out-of-Fold (OOF) Stacking & Evaluation
     # -----------------------------------------------------------------------
     n_splits = 3 if n_total >= 5000 else 5
-    print(f"[3/5] Running Leak-Free {n_splits}-Fold Out-of-Fold Cross-Validation across 100% of data...")
+    print(f"[3/5] Running Leak-Free {n_splits}-Fold Out-of-Fold Cross-Validation across 100% of data...", flush=True)
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
     px_oof = np.zeros(n_total, dtype=np.float32)
     pb_oof = np.zeros(n_total, dtype=np.float32)
     fold_f1s, fold_aucs = [], []
 
     for fold_idx, (tr_idx, va_idx) in enumerate(skf.split(X_all, y), start=1):
+        t_fold = time.perf_counter()
+        print(f"      [Fold {fold_idx}/{n_splits}] Preparing {len(tr_idx):,} train / {len(va_idx):,} val samples...", flush=True)
         tr_raw = [raw_texts[i] for i in tr_idx]
         tr_y = y[tr_idx]
         tr_atk = [atk_types[i] for i in tr_idx]
@@ -495,20 +539,34 @@ def build_and_train(
             y_tr_fold = tr_y
 
         # Base Model 1 (Histogram XGBoost) on fold
+        t_m1 = time.perf_counter()
+        print(f"      [Fold {fold_idx}/{n_splits}] Training Model 1 (XGBoost)...", flush=True)
         xgb_fold, is_xgb = _train_xgb_model(X_tr_fold, y_tr_fold, num_boost_round=130)
         px_va = _predict_xgb_model(xgb_fold, is_xgb, X_all[va_idx])
         px_oof[va_idx] = px_va
+        print(f"      [Fold {fold_idx}/{n_splits}] Model 1 done in {time.perf_counter() - t_m1:.1f}s.", flush=True)
+        del X_tr_fold, xgb_fold
+        gc.collect()
 
         # Base Model 2 (Multi-Granularity Char + Word Sequence Classifier) on fold
+        t_m2 = time.perf_counter()
+        print(f"      [Fold {fold_idx}/{n_splits}] Training Model 2 (Char+Word TF-IDF Sequence Classifier on CPU)...", flush=True)
         seq_fold = _build_sequence_pipeline()
         seq_fold.fit(txt_tr_fold, y_tr_fold)
         pb_va = seq_fold.predict_proba([norm_all[i] for i in va_idx])[:, 1]
         pb_oof[va_idx] = pb_va
+        print(f"      [Fold {fold_idx}/{n_splits}] Model 2 done in {time.perf_counter() - t_m2:.1f}s.", flush=True)
+        del txt_tr_fold, seq_fold, tr_raw
+        gc.collect()
 
         blend_va = 0.5 * px_va + 0.5 * pb_va
         fold_f1s.append(f1_score(y[va_idx], (blend_va >= 0.35).astype(int)) * 100.0)
         fold_aucs.append(roc_auc_score(y[va_idx], blend_va))
-        print(f"      Fold {fold_idx}/{n_splits} complete | F1={fold_f1s[-1]:.2f}% | AUC={fold_aucs[-1]:.4f}")
+        print(
+            f"      Fold {fold_idx}/{n_splits} complete in {time.perf_counter() - t_fold:.1f}s "
+            f"| F1={fold_f1s[-1]:.2f}% | AUC={fold_aucs[-1]:.4f}",
+            flush=True,
+        )
 
     cv_f1_mean = round(float(np.mean(fold_f1s)), 2)
     cv_f1_std = round(float(np.std(fold_f1s)), 2)
@@ -607,26 +665,34 @@ def build_and_train(
             atk_full_train.extend(fb_atks)
 
     # Refit Model 1 (XGBoost) on 100%
+    print("      Refitting final Model 1 (XGBoost) on 100% of data...", flush=True)
     final_xgb, is_xgb = _train_xgb_model(X_full_train, y_full_train, num_boost_round=160)
     if is_xgb:
         final_xgb.save_model("models/xgb.json")
     else:
         with open("models/xgb_fallback.pkl", "wb") as f:
             pickle.dump(final_xgb, f)
+    del X_full_train, final_xgb
+    gc.collect()
 
     # Refit Model 2 (Multi-Granularity Sequence Classifier) on 100%
+    print("      Refitting final Model 2 (Sequence Classifier) on 100% of data...", flush=True)
     final_seq = _build_sequence_pipeline()
     final_seq.fit(txt_full_train, y_full_train)
     with open("models/seq_classifier.pkl", "wb") as f:
         pickle.dump(final_seq, f)
+    del final_seq
+    gc.collect()
 
     # Refit Model 3 (Multi-Task Attack Taxonomy Classifier) on 100% of malicious samples
+    print("      Refitting final Model 3 (Attack Taxonomy Classifier)...", flush=True)
     mal_txt = [t for t, lbl, a in zip(txt_full_train, y_full_train, atk_full_train) if lbl == 1 and a != "none"]
     mal_atk = [a for lbl, a in zip(y_full_train, atk_full_train) if lbl == 1 and a != "none"]
     taxonomy_acc = 0.0
     if len(set(mal_atk)) >= 2:
         attack_clf = Pipeline([
-            ("tfidf", TfidfVectorizer(ngram_range=(1, 3), analyzer="char_wb", max_features=8000, sublinear_tf=True, dtype=np.float32)),
+            ("hash", HashingVectorizer(n_features=2**14, ngram_range=(2, 4), analyzer="char_wb", alternate_sign=False, norm=None, dtype=np.float32)),
+            ("tfidf", TfidfTransformer(sublinear_tf=True)),
             ("clf", SGDClassifier(loss="log_loss", penalty="l2", alpha=1e-5, max_iter=30, n_jobs=-1, random_state=42)),
         ])
         clean_mal_txt = [norm_all[i] for i in range(n_total) if y[i] == 1 and atk_types[i] != "none"]
@@ -728,5 +794,6 @@ if __name__ == "__main__":
     parser.add_argument("--jsonl", type=str, default=None, help="Optional path to a specific JSONL dataset")
     parser.add_argument("--csv", type=str, default=None, help="Optional path to an external CSV dataset")
     parser.add_argument("--max-samples", type=int, default=None, help="Optional cap on number of rows to load")
+    parser.add_argument("--cache-dir", type=str, default="models/cache", help="Directory to cache extracted 397-d features")
     args = parser.parse_args()
-    build_and_train(jsonl_path=args.jsonl, csv_path=args.csv, max_samples=args.max_samples)
+    build_and_train(jsonl_path=args.jsonl, csv_path=args.csv, max_samples=args.max_samples, cache_dir=args.cache_dir)

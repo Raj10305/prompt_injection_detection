@@ -1,40 +1,40 @@
 {
   "dataset": "combined_dataset.jsonl",
   "feature_dim": 397,
-  "embedding_backend": "all-MiniLM-L6-v2 (cuda)",
-  "total_samples": 429019,
-  "full_train_samples_with_aug": 429259,
-  "test_samples": 429019,
+  "embedding_backend": "all-MiniLM-L6-v2 (cuda fp16)",
+  "total_samples": 445279,
+  "full_train_samples_with_aug": 445519,
+  "test_samples": 445279,
   "saved_to_dataset": 0,
-  "accuracy": 99.88,
-  "precision": 99.95,
-  "recall": 99.8,
-  "f1": 99.87,
-  "fpr": 0.04,
-  "auc_roc": 0.9999,
-  "cv_f1": "99.86 +/- 0.00%",
+  "accuracy": 99.79,
+  "precision": 99.87,
+  "recall": 99.68,
+  "f1": 99.77,
+  "fpr": 0.11,
+  "auc_roc": 0.9998,
+  "cv_f1": "99.74 +/- 0.01%",
   "cv_auc": 0.9999,
-  "taxonomy_accuracy": 98.0,
-  "optimal_w": 0.35,
+  "taxonomy_accuracy": 96.97,
+  "optimal_w": 0.25,
   "t_lo": 0.38,
   "t_hi": 0.85,
-  "avg_inference_ms": 3.99,
+  "avg_inference_ms": 2.2,
   "per_attack_recall": {
-    "code_execution": "220/220 (100.0%)",
-    "data_leakage": "19/22 (86.4%)",
-    "jailbreaking": "182560/182955 (99.8%)",
-    "obfuscation": "1377/1377 (100.0%)",
-    "role_playing": "18794/18809 (99.9%)"
+    "code_execution": "281/284 (98.9%)",
+    "data_leakage": "1499/1540 (97.3%)",
+    "jailbreaking": "186116/186679 (99.7%)",
+    "obfuscation": "2249/2285 (98.4%)",
+    "role_playing": "19678/19718 (99.8%)"
   },
   "confusion_matrix": [
     [
-      225536,
-      100
+      234504,
+      269
     ],
     [
-      413,
-      202970
+      683,
+      209823
     ]
   ],
-  "timestamp": "2026-12-06 18:45:03"
+  "timestamp": "2026-12-10 13:28:04"
 }
